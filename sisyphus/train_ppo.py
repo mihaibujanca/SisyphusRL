@@ -60,7 +60,9 @@ class Agent(nn.Module):
             layer_init(nn.Linear(256, 256)), nn.Tanh(),
             layer_init(nn.Linear(256, act_dim), std=0.01),
         )
-        self.actor_logstd = nn.Parameter(torch.full((1, act_dim), -0.5))
+        # gentle initial exploration: the scripted base is marginally stable,
+        # std 0.6 residual noise knocks it over before it can demonstrate value
+        self.actor_logstd = nn.Parameter(torch.full((1, act_dim), -1.0))
 
     def value(self, x):
         return self.critic(x)
@@ -119,8 +121,8 @@ def main():
     envs = gym.vector.SyncVectorEnv(
         [lambda: SisyphusEnv() for _ in range(args.num_envs)])
     envs = gym.wrappers.vector.RecordEpisodeStatistics(envs)
-    envs = gym.wrappers.vector.NormalizeObservation(envs)
-    envs = gym.wrappers.vector.NormalizeReward(envs, gamma=args.gamma)
+    norm_obs = gym.wrappers.vector.NormalizeObservation(envs)
+    envs = gym.wrappers.vector.NormalizeReward(norm_obs, gamma=args.gamma)
     obs_dim = envs.single_observation_space.shape[0]
     act_dim = envs.single_action_space.shape[0]
 
@@ -215,7 +217,7 @@ def main():
                 optim.step()
 
         if global_step >= next_ckpt or update == num_updates:
-            obs_rms = envs.obs_rms
+            obs_rms = norm_obs.obs_rms
             ckpt = out_dir / f"ckpt_{global_step}.pt"
             torch.save({"agent": agent.state_dict(),
                         "obs_rms": (obs_rms.mean, obs_rms.var, obs_rms.count),
