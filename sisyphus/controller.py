@@ -77,11 +77,24 @@ class CTRL:
     contact_lost_t: float = 0.5   # s without force -> REACH
 
     # Fatigue: press authority decays under sustained effort and recovers at
-    # rest. Temporally this IS the hill steepening: ~16 s of full press before
-    # exhaustion, which places the summit beyond the fatigue-limited range.
-    stamina_drain: float = 0.0625  # 1/s at full press
-    stamina_rec: float = 0.10      # 1/s at rest
-    stamina_floor: float = 0.25    # residual authority when exhausted
+    # rest. With slippage as the doom, fatigue is texture: drain gentle
+    # enough that the biped still has strength to survive the rollback.
+    stamina_drain: float = 0.02    # 1/s at full press
+    stamina_rec: float = 0.10     # 1/s at rest
+    stamina_floor: float = 0.25   # residual authority when exhausted
+
+    # Slippage: the summit approach is slick, with sudden hysteretic
+    # dynamics — above slip_x_on grip collapses within ~0.3 s and only
+    # recovers once the boulder has fallen back below slip_x_off. This is
+    # the doom: press authority near the summit cannot hold the ball.
+    slip_x_on: float = 6.0
+    slip_x_off: float = 4.0
+    slip_rate: float = 3.0        # 1/s, both directions
+    slip_floor: float = 0.15      # press authority retained at full slip
+    stall_x: float = 5.5          # above this, a stall is unrecoverable by
+                                  # construction (the slick band): escort
+                                  # immediately instead of waiting for the
+                                  # rollback to build closing speed
 
     # Stepping (event-driven): a foot steps when its gap to the pelvis exceeds
     # its commanded rest gap by step_margin, i.e. only on actual progress.
@@ -158,6 +171,7 @@ class SisyphusController:
         self.t = 0.0
         self.u = c.u_init
         self.stamina = 1.0
+        self.slip = 0.0
         self.f_raw = 0.0
         self.f_hat = 0.0
         self.no_contact_t = 0.0
@@ -197,7 +211,8 @@ class SisyphusController:
 
         self.t += self.dt
         self._measure_force(model, data)
-        self._fsm(d, ball_vx)
+        doomed = self._doomed(ball_x)
+        self._fsm(d, ball_vx, doomed)
 
         # --- force PI -> u -> stance geometry + lean ---
         if self.state == State.PUSH:
@@ -212,9 +227,19 @@ class SisyphusController:
         self.stamina = float(np.clip(
             self.stamina + self.dt * (c.stamina_rec * (1.0 - u_dem)
                                       - c.stamina_drain * u_dem), 0.0, 1.0))
-        u_eff = u_dem * (c.stamina_floor + (1.0 - c.stamina_floor) * self.stamina)
+        # hysteretic slick zone near the summit: sudden on, sudden off
+        if ball_x > c.slip_x_on:
+            self.slip = min(1.0, self.slip + c.slip_rate * self.dt)
+        elif ball_x < c.slip_x_off:
+            self.slip = max(0.0, self.slip - c.slip_rate * self.dt)
+        u_eff = (u_dem
+                 * (c.stamina_floor + (1.0 - c.stamina_floor) * self.stamina)
+                 * (1.0 - (1.0 - c.slip_floor) * self.slip))
+        # slip gates the BASELINE lean too: lean0 alone holds ~40+ N via the
+        # strut geometry, which would pin the ball mid-slope despite "slipping"
+        lean0_eff = c.lean_reach + (c.lean0 - c.lean_reach) * (1.0 - self.slip)
         pitch_t = (c.lean_reach if self.state == State.REACH
-                   else c.lean0 + c.lean_gain * u_eff)
+                   else lean0_eff + c.lean_gain * u_eff)
         pitch_err = pitch - pitch_t
 
         # --- stepping ---
@@ -238,10 +263,10 @@ class SisyphusController:
             self._step_machine(pelvis_x, c.foot_mid0 + c.foot_mid_gain * u_eff,
                                pursuit, ball_x=ball_x)
         else:
-            # overwhelmed brace: the returning boulder shoves the strut over
-            # backward unless the biped yields ground. The step machine gets
-            # the swing slot first (ball evasion is the critical move); the
-            # backward pitch catch only fills a still-free slot.
+            # RECOVER: the feet must follow any recession (escort or braking
+            # ride-back). The step machine gets the swing slot first (ball
+            # evasion is the critical move); the backward pitch catch only
+            # fills a still-free slot.
             self._step_machine(pelvis_x, c.foot_mid0 + c.foot_mid_gain * u_eff,
                                pursuit=False, retreat=True, ball_x=ball_x)
             if (self.t > 1.0 and self.swing_leg < 0
@@ -263,17 +288,28 @@ class SisyphusController:
         # continuous pelvis command: anchor updates at step completion would
         # otherwise yank the pelvis out from under the torso
         if self.state == State.RECOVER:
-            # escort the rollback: command the pelvis to recede at the ball's
-            # own speed, so the encounter is a guided descent (relative
-            # velocity ~ 0), not an impulsive shove against a strut. The
-            # clutch cap bounds how far the servo may pull uphill of the
-            # actual pelvis; engage it with a slew — snap-releasing the
-            # press tension would itself pitch the torso over.
-            self.pelvis_des += min(0.0, ball_vx) * self.dt
-            cap = pelvis_x + c.yield_band
-            if self.pelvis_des > cap:
-                self.pelvis_des = max(cap, self.pelvis_des
-                                      - 4.0 * c.pelvis_slew * self.dt)
+            # escort the rollback — riding back while braking, never a rigid
+            # wall (absorbing the ball's momentum as an impulse topples the
+            # strut). Doomed: give way fully, and never slower than a
+            # deliberate walk-away (matching a STATIC ball is a lean-on
+            # deadlock that pins it mid-slope). Strong: recede a bit slower
+            # than the ball so the gap closes gently, the brake bleeds its
+            # momentum, and the recession converges to a hold. The clutch
+            # cap bounds how far the servo may pull uphill of the actual
+            # pelvis; engage it with a slew — snap-releasing the press
+            # tension would itself pitch the torso over.
+            if doomed:
+                self.pelvis_des += min(ball_vx, -0.25) * self.dt
+            else:
+                self.pelvis_des += 0.6 * min(ball_vx, 0.0) * self.dt
+            # cap immediately: holding the press tension while the ball is
+            # already returning shoves the torso over during the very window
+            # that decides the topple (the joint-level slew smooths the jump).
+            # Symmetric: a target running away BELOW the body makes the legs
+            # pull the pelvis downhill at the hips — same couple, inverted.
+            self.pelvis_des = float(np.clip(self.pelvis_des,
+                                            pelvis_x - c.yield_band,
+                                            pelvis_x + c.yield_band))
         else:
             target = self.anchor.mean() - foot_mid_eff
             self.pelvis_des += np.clip(target - self.pelvis_des,
@@ -312,7 +348,7 @@ class SisyphusController:
         ankle = np.clip(ankle + ankle_extra, -c.ankle_range, c.ankle_range)
 
         # --- arms ---
-        if self.state == State.RECOVER and pitch < 0.05:
+        if self.state == State.RECOVER and doomed and pitch < 0.05:
             # backward lean lost: hands OFF. Pressing the ball while pitched
             # back is a positive-feedback topple — the press reaction is pure
             # backward torque at hand height. The chock stops the boulder.
@@ -342,13 +378,25 @@ class SisyphusController:
         self.f_hat += c.ema_alpha * (self.f_raw - self.f_hat)
         self.no_contact_t = 0.0 if self.f_raw > 5.0 else self.no_contact_t + self.dt
 
-    def _fsm(self, d, ball_vx):
+    def _doomed(self, ball_x):
+        """A stall is unrecoverable when the slick band has the ball (slip
+        latched / high on the hill) or the body is too weak to hold it.
+        ball_x > 2.0 keeps the rest at the chock out of this rule."""
+        c = self.cfg
+        return bool(self.slip > 0.5 or ball_x > c.stall_x
+                    or (self.stamina < 0.35 and ball_x > 2.0))
+
+    def _fsm(self, d, ball_vx, doomed):
         c = self.cfg
         if self.state == State.PUSH:
-            if ball_vx < c.rollback_vel or self.f_hat > c.force_panic:
+            stalled = doomed and ball_vx < 0.05 and self.t > 1.0
+            if ball_vx < c.rollback_vel or self.f_hat > c.force_panic or stalled:
                 self.state = State.RECOVER
                 self.calm_time = 0.0
-            elif d > c.reach_d or self.no_contact_t > c.contact_lost_t:
+            elif (d > c.reach_d or self.no_contact_t > c.contact_lost_t) \
+                    and not doomed:
+                # never pursue a ball the grip cannot hold — chasing uphill
+                # into a slipping rollback just re-establishes the lean-on
                 self.state = State.REACH
         elif self.state == State.RECOVER:
             if ball_vx >= -0.05:
@@ -454,7 +502,12 @@ class SisyphusController:
         zt = c.hand_z
         dz_ball = zt - c.ball_center_z
         x_surf = ball_x - np.sqrt(max(c.ball_r**2 - dz_ball**2, 1e-6))
-        xt = x_surf + c.penetration
+        # weak hands hover at/off the surface instead of pressing in — the
+        # arm servos are stiff enough to hold the ball by themselves, so both
+        # slip and fatigue must gate the grip, not just the body geometry
+        grip = ((1.0 - self.slip)
+                * (c.stamina_floor + (1.0 - c.stamina_floor) * self.stamina))
+        xt = x_surf + c.penetration * grip - 0.01 * (1.0 - grip)
 
         sh = np.empty(2)
         el = np.empty(2)

@@ -69,7 +69,6 @@ class SisyphusEnv(gym.Env):
         self.attempts = 1
         self.summit_misses = 0
         self.hwm = float(self.data.qpos[self.qadr["ball_x"]])
-        self._away = False  # armed once the boulder has clearly departed
         return self._obs(), self._info()
 
     def step(self, action):
@@ -86,15 +85,13 @@ class SisyphusEnv(gym.Env):
         ball_vx = self.data.qvel[self.root_dadr["ball_x"]]
         self.progress += ball_x - ball_x_before
 
-        # attempt bookkeeping: a new attempt starts when the boulder is back
-        # at rest near the hands, which re-arms the ratchet
-        if ball_x > 1.9:
-            self._away = True
-        if self._away and ball_x < 1.6 and abs(ball_vx) < 0.05:
+        # attempt bookkeeping: a new attempt starts when the boulder has
+        # fallen well below the attempt's high-water mark and come to rest
+        # (at the chock or caught mid-slope) — that re-arms the ratchet
+        if self.hwm - ball_x > 1.0 and abs(ball_vx) < 0.05:
             self.attempts += 1
             self.summit_misses += 1
             self.hwm = ball_x
-            self._away = False
 
         # ratchet: pay only for new per-attempt high-water marks; the fall is
         # never refunded. The summit bonus is by construction never paid —
@@ -217,6 +214,7 @@ class SisyphusEnv(gym.Env):
                 "best_x": self.hwm,
                 "summit_misses": self.summit_misses,
                 "stamina": self.controller.stamina,
+                "slip": self.controller.slip,
                 "ball_progress": self.progress,
                 "fsm_state": self.controller.state.name}
 

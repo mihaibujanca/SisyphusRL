@@ -54,10 +54,20 @@
           friction="1.5 0.005 0.0002" material="grid"/>
 
     <!-- Foot of the hill: a stone chock that arrests the boulder's rollback
-         (the resting ball center sits at x ~ 1.26). Collides with the ball
-         ONLY (masks off + explicit pair) so the gait never trips on it. -->
-    <geom name="chock" type="box" pos="0.60 0 0.15" size="0.06 0.5 0.15"
+         (the resting ball center sits at x ~ 1.05, clear below the spawn at
+         ~1.2 so the ball never starts wedged against it). Collides with the
+         ball ONLY (masks off + explicit pair) so the gait never trips on it. -->
+    <geom name="chock" type="box" pos="0.24 0 0.15" size="0.06 0.5 0.15"
           contype="0" conaffinity="0" rgba="0.45 0.42 0.40 1"/>
+
+    <!-- The slick band: the summit approach is glassy rock. priority=2 makes
+         its friction (0.05) win over feet (1.5) and ball: nothing can stand
+         and push above x~5.9, so max reach + max throw tops out short of the
+         summit at 7.9. This is the doom, in the physics where no policy can
+         cheat it. -->
+    <geom name="slick" type="box" pos="7.65 0 0.005" size="1.75 4 0.005"
+          priority="2" friction="0.05 0.001 0.0001" contype="1" conaffinity="1"
+          rgba="0.72 0.82 0.92 0.85"/>
 
     <!-- Summit marker: visual only -->
     <geom name="flag_pole" type="cylinder" fromto="7.9 0 0  7.9 0 2.4" size="0.03"

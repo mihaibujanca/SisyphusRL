@@ -38,6 +38,9 @@ def parse_args():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--ckpt-every", type=int, default=200_000)
     p.add_argument("--run-name", default=None)
+    p.add_argument("--init-from", default=None,
+                   help="warm-start checkpoint; obs-dim surgery if it was "
+                        "trained with fewer observation dims")
     return p.parse_args()
 
 
@@ -127,6 +130,21 @@ def main():
     act_dim = envs.single_action_space.shape[0]
 
     agent = Agent(obs_dim, act_dim).to(device)
+    if args.init_from:
+        ckpt = torch.load(args.init_from, map_location="cpu", weights_only=False)
+        sd, own = ckpt["agent"], agent.state_dict()
+        for k, v in sd.items():
+            if own[k].shape != v.shape:  # first layer: new input cols zero-init
+                w = torch.zeros_like(own[k])
+                w[:, : v.shape[1]] = v
+                v = w
+            own[k] = v
+        agent.load_state_dict(own)
+        mean, var, count = ckpt["obs_rms"]
+        rms = norm_obs.obs_rms
+        rms.mean[: mean.shape[0]], rms.var[: var.shape[0]] = mean, var
+        rms.count = count
+        print(f"warm-start {args.init_from}: {mean.shape[0]} -> {obs_dim} obs dims")
     optim = torch.optim.Adam(agent.parameters(), lr=args.lr, eps=1e-5)
 
     batch_size = args.num_envs * args.num_steps

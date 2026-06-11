@@ -23,13 +23,16 @@ def policy_from_ckpt(path, env):
     from sisyphus.train_ppo import Agent
 
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
-    agent = Agent(env.observation_space.shape[0], env.action_space.shape[0])
+    # dim-aware: a v2 (35-dim) checkpoint drives in the 37-dim doomed world
+    # by slicing — the first 35 features are unchanged
+    dim = ckpt["agent"]["actor_mean.0.weight"].shape[1]
+    agent = Agent(dim, env.action_space.shape[0])
     agent.load_state_dict(ckpt["agent"])
     agent.eval()
     mean, var = ckpt["obs_rms"][0], ckpt["obs_rms"][1]
 
     def act(obs):
-        o = np.clip((obs - mean) / np.sqrt(var + 1e-8), -10, 10)
+        o = np.clip((obs[:dim] - mean) / np.sqrt(var + 1e-8), -10, 10)
         with torch.no_grad():
             return agent.actor_mean(torch.as_tensor(o, dtype=torch.float32)).numpy()
 
