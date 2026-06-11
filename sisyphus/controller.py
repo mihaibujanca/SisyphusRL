@@ -69,7 +69,7 @@ class CTRL:
     recover_crouch: float = 0.06  # extra pelvis drop in RECOVER
 
     # Force PI (drives u in [0, 1])
-    f_des: float = 90.0           # N; gravity pull on the ball is 76.7 N
+    f_des: float = 70.0           # N; 38 kg ball: hold 58 N, breakaway 64 N
     ki_u: float = 0.4             # 1/s per 100 N error
     kp_u: float = 0.05            # per 100 N error
     u_init: float = 0.5
@@ -88,9 +88,14 @@ class CTRL:
     swing_t: float = 0.30         # s
     step_lift: float = 0.06       # m
     min_stance_t: float = 0.5     # s between steps
-    max_pelvis_lag: float = 0.20  # m; block steps only on runaway lag — the
-                                  # structural force-coupled lag of a hard push
-                                  # is ~0.15 (force / leg servo stiffness)
+    front_to_ball_min: float = 0.95  # m; front anchor keeps this far behind the
+                                     # ball center. Ball-referenced step bound:
+                                     # cannot run away, cannot deadlock
+    # Catch step: at high lean the CoM is outside the feet; if the ball yields,
+    # only an immediate forward step can catch the fall (ankles cannot)
+    catch_pitch_err: float = 0.12
+    catch_step_len: float = 0.18
+    catch_swing_t: float = 0.20
     pelvis_slew: float = 0.35     # m/s pelvis command rate
 
     # Stabilization
@@ -185,11 +190,12 @@ class SisyphusController:
         # --- force PI -> u -> stance geometry + lean ---
         if self.state == State.PUSH:
             e = (c.f_des - self.f_hat) / 100.0
-            self.u = float(np.clip(self.u + c.ki_u * e * self.dt + c.kp_u * e * 0.0, 0.0, 1.0))
+            self.u = float(np.clip(self.u + c.ki_u * e * self.dt, 0.0, 1.0))
             pitch_t = c.lean0 + c.lean_gain * self.u
         elif self.state == State.RECOVER:
             pitch_t = c.lean0 + c.lean_gain  # full brace into the boulder
-        else:  # REACH
+        else:  # REACH: the ball ran; stop pressing on air, get upright, chase
+            self.u += (0.3 - self.u) * min(1.0, 2.0 * self.dt)
             pitch_t = c.lean_reach
         pitch_err = pitch - pitch_t
 
@@ -197,11 +203,19 @@ class SisyphusController:
         pelvis_h = (c.pelvis_h - c.crouch_gain * self.u
                     - (c.recover_crouch if self.state == State.RECOVER else 0.0))
         if self.state != State.RECOVER:
+            # emergency catch step: falling forward onto a yielding ball
+            if (self.t > 1.0 and self.swing_leg < 0
+                    and pitch_err > c.catch_pitch_err and pitch_vel > 0):
+                front = int(np.argmax(self.anchor))
+                self._start_step(front, self.anchor[front] + c.catch_step_len,
+                                 duration=c.catch_swing_t)
             # pursuit: the stance is too far behind the work point when the
-            # arms have straightened or the body hangs over-rotated on the ball
+            # arms have straightened; ball-referenced bound on the front anchor
             elbows = data.qpos[self.act_qadr[8:10]]
-            pursuit = (self.t > 1.0 and self.f_hat > 30.0
-                       and self.pelvis_des - pelvis_x < c.max_pelvis_lag
+            front_x = self.anchor.max()
+            pursuit = (self.t > 1.0
+                       and (self.f_hat > 30.0 or self.state == State.REACH)
+                       and ball_x - (front_x + c.step_len) > c.front_to_ball_min
                        and float(np.mean(elbows)) < c.pursuit_elbow)
             self._step_machine(pelvis_x, c.foot_mid0 + c.foot_mid_gain * self.u, pursuit)
 
@@ -295,7 +309,7 @@ class SisyphusController:
     def _step_machine(self, pelvis_x, foot_mid_eff, pursuit):
         c = self.cfg
         if self.swing_leg >= 0:
-            self.swing_s += self.dt / c.swing_t
+            self.swing_s += self.dt / self.swing_dur
             if self.swing_s >= 1.0:
                 self.anchor[self.swing_leg] = self.swing_to
                 self.swing_leg = -1
@@ -330,9 +344,10 @@ class SisyphusController:
         elif (pelvis_x - self.anchor[front]) - rest_front > c.step_margin:
             self._start_step(front, self.anchor[front] + c.step_len)
 
-    def _start_step(self, leg, to_x):
+    def _start_step(self, leg, to_x, duration=None):
         self.swing_leg = leg
         self.swing_s = 0.0
+        self.swing_dur = duration or self.cfg.swing_t
         self.swing_from = self.anchor[leg]
         self.swing_to = to_x
         self.phase += np.pi  # cosmetic gait phase for the observation
