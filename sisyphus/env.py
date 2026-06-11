@@ -1,0 +1,211 @@
+"""Gymnasium environment: residual actions on top of the scripted controller.
+
+The episode never ends by succeeding: when the boulder reaches the summit it
+teleports back to the bottom (the humanoid is gauge re-centered to x=0, which
+is exact because x-translation is a symmetry of the tilted-gravity scene).
+"""
+
+from pathlib import Path
+
+import gymnasium as gym
+import mujoco
+import numpy as np
+
+from .controller import SisyphusController, State
+
+SCENE = Path(__file__).parent / "scene.xml"
+
+SUMMIT_X = 7.9
+BALL_CENTER_Z = 0.75
+BALL_R = 0.75
+
+
+class SisyphusEnv(gym.Env):
+    metadata = {"render_modes": ["rgb_array"], "render_fps": 50}
+
+    def __init__(self, residual_scale: float = 0.15, render_mode: str | None = None,
+                 max_steps: int = 3000):
+        self.model = mujoco.MjModel.from_xml_path(str(SCENE))
+        self.data = mujoco.MjData(self.model)
+        self.frame_skip = 10
+        self.dt = self.model.opt.timestep * self.frame_skip  # 0.02 s
+        self.controller = SisyphusController(self.model, dt=self.dt)
+        self.residual_scale = residual_scale
+        self.render_mode = render_mode
+        self.max_steps = max_steps
+        self._renderer = None
+
+        m = self.model
+        self.qadr = self.controller.qadr
+        # actuated joints, in actuator order
+        jids = [m.actuator_trnid[i, 0] for i in range(m.nu)]
+        self.j_qadr = np.array([m.jnt_qposadr[j] for j in jids])
+        self.j_dadr = np.array([m.jnt_dofadr[j] for j in jids])
+        self.root_dadr = {n: m.joint(n).dofadr[0] for n in
+                          ["root_x", "root_z", "root_pitch", "ball_x", "ball_z", "ball_spin"]}
+        self.lo = m.actuator_ctrlrange[:, 0]
+        self.hi = m.actuator_ctrlrange[:, 1]
+
+        self.action_space = gym.spaces.Box(-1.0, 1.0, (m.nu,), np.float32)
+        self.observation_space = gym.spaces.Box(-np.inf, np.inf, (35,), np.float32)
+
+    # ------------------------------------------------------------------ api
+    def reset(self, *, seed=None, options=None):
+        super().reset(seed=seed)
+        mujoco.mj_resetData(self.model, self.data)
+        self._build_ready_pose()
+        noise = self.np_random.uniform(-0.01, 0.01, size=self.model.nq)
+        noise[[self.qadr["root_x"], self.qadr["root_z"]]] = 0.0
+        noise[[self.qadr["ball_x"], self.qadr["ball_z"], self.qadr["ball_spin"]]] = 0.0
+        self.data.qpos[:] += noise
+        mujoco.mj_forward(self.model, self.data)
+        self._place_ball_at_hands()
+        self.controller.reset()
+        self.steps = 0
+        self.boulders = 0
+        self.progress = 0.0
+        return self._obs(), self._info()
+
+    def step(self, action):
+        action = np.asarray(action, dtype=np.float64)
+        u = self.controller.compute(self.model, self.data)
+        ctrl = np.clip(u + self.residual_scale * action, self.lo, self.hi)
+        self.data.ctrl[:] = ctrl
+        ball_x_before = self.data.qpos[self.qadr["ball_x"]]
+        for _ in range(self.frame_skip):
+            mujoco.mj_step(self.model, self.data)
+        self.steps += 1
+
+        ball_x = self.data.qpos[self.qadr["ball_x"]]
+        ball_vx = self.data.qvel[self.root_dadr["ball_x"]]
+        self.progress += ball_x - ball_x_before
+
+        boulder = False
+        if ball_x >= SUMMIT_X:
+            boulder = True
+            self.boulders += 1
+            self._sisyphus_reset()
+
+        f_total = self.controller.f_raw
+        reward = (4.0 * ball_vx
+                  + 0.05
+                  + (0.05 if f_total > 10.0 else 0.0)
+                  + (10.0 if boulder else 0.0)
+                  - 0.01 * float(action @ action))
+
+        terminated = self._terminated()
+        truncated = self.steps >= self.max_steps
+        return self._obs(), reward, terminated, truncated, self._info()
+
+    def render(self):
+        if self._renderer is None:
+            self._renderer = mujoco.Renderer(self.model, 720, 1280)
+        self._renderer.update_scene(self.data, camera="side")
+        return self._renderer.render()
+
+    def close(self):
+        if self._renderer is not None:
+            self._renderer.close()
+            self._renderer = None
+
+    # ------------------------------------------------------------- internal
+    def _build_ready_pose(self):
+        """Braced push stance generated from the controller's own IK."""
+        c = self.controller.cfg
+        q = self.data.qpos
+        pitch = c.lean0 + c.lean_gain * c.u_init
+        pelvis_h = c.pelvis_h - c.crouch_gain * c.u_init
+        q[self.qadr["root_x"]] = 0.0
+        q[self.qadr["root_z"]] = pelvis_h
+        q[self.qadr["root_pitch"]] = pitch
+        fz = -(pelvis_h - c.ankle_sole)
+        mid = c.foot_mid0 + c.foot_mid_gain * c.u_init
+        for sign, names in [(-1, ("hip_l", "knee_l", "ankle_l")),
+                            (+1, ("hip_r", "knee_r", "ankle_r"))]:
+            fx = mid + sign * c.stagger / 2
+            hip, knee = self.controller._leg_ik(fx, fz, pitch)
+            ankle = np.clip(pitch - hip - knee, -0.7, 0.7)
+            for n, v in zip(names, (hip, knee, ankle)):
+                q[self.model.joint(n).qposadr[0]] = v
+        # arms: aim at an in-reach ball so the pose starts with bent elbows
+        # (working posture); the spawn solver then places the ball on the paddles
+        mujoco.mj_forward(self.model, self.data)
+        sx, sz = self.data.xpos[self.controller.sh_l][[0, 2]]
+        dz = c.hand_z - sz
+        r_comfort = c.l1 + c.l2 - 0.10
+        hand_x = sx + np.sqrt(max(r_comfort**2 - dz**2, 0.01))
+        ball_x = hand_x + np.sqrt(BALL_R**2 - (c.hand_z - BALL_CENTER_Z)**2) - c.penetration
+        q[self.qadr["ball_x"]] = ball_x
+        q[self.qadr["ball_z"]] = BALL_CENTER_Z
+        mujoco.mj_forward(self.model, self.data)
+        sh, el = self.controller._arm_ik(self.data, ball_x, pitch)
+        for n, v in [("shoulder_l", sh[0]), ("elbow_l", el[0]),
+                     ("shoulder_r", sh[1]), ("elbow_r", el[1])]:
+            q[self.model.joint(n).qposadr[0]] = v
+        mujoco.mj_forward(self.model, self.data)
+
+    def _sisyphus_reset(self):
+        """Boulder back to the bottom; humanoid gauge re-centered to x ~ 0."""
+        q = self.data.qpos
+        shift = -self.data.body("torso").xpos[0]
+        q[self.qadr["root_x"]] += shift
+        mujoco.mj_forward(self.model, self.data)
+        self._place_ball_at_hands()
+        self.controller.notify_boulder(world_dx=shift)
+
+    def _place_ball_at_hands(self):
+        """Rest the boulder against the paddles (zero velocity, 5 mm gap)."""
+        q, v = self.data.qpos, self.data.qvel
+        ball_gid = self.model.geom("ball").id
+        pad_gids = [self.model.geom("paddle_l").id, self.model.geom("paddle_r").id]
+        q[self.qadr["ball_x"]] = self.data.body("torso").xpos[0] + 1.5
+        q[self.qadr["ball_z"]] = BALL_CENTER_Z
+        q[self.qadr["ball_spin"]] = 0.0
+        for n in ["ball_x", "ball_z", "ball_spin"]:
+            v[self.root_dadr[n]] = 0.0
+        mujoco.mj_forward(self.model, self.data)
+        for _ in range(4):
+            dist = min(mujoco.mj_geomDistance(self.model, self.data, ball_gid, g, 5.0, None)
+                       for g in pad_gids)
+            q[self.qadr["ball_x"]] += -0.003 - dist  # slight preload into the paddles
+            mujoco.mj_forward(self.model, self.data)
+
+    def _terminated(self):
+        q = self.data.qpos
+        pitch = q[self.qadr["root_pitch"]]
+        torso_z = q[self.qadr["root_z"]]
+        d = q[self.qadr["ball_x"]] - self.data.body("torso").xpos[0]
+        ball_z = q[self.qadr["ball_z"]]
+        return bool(abs(pitch) > 0.8 or torso_z < 0.55
+                    or d < 0.95 or d > 3.5 or ball_z > 1.0)
+
+    def _obs(self):
+        d, q, v = self.data, self.data.qpos, self.data.qvel
+        torso_x = d.body("torso").xpos[0]
+        f = [np.tanh(self.controller.f_raw / 100.0), np.tanh(self.controller.f_hat / 100.0)]
+        fsm = np.zeros(3)
+        fsm[self.controller.state.value] = 1.0
+        obs = np.concatenate([
+            q[self.j_qadr],
+            v[self.j_dadr] / 5.0,
+            [q[self.qadr["root_pitch"]], v[self.root_dadr["root_pitch"]],
+             q[self.qadr["root_z"]]],
+            [q[self.qadr["ball_x"]] - torso_x,
+             q[self.qadr["ball_z"]],
+             v[self.root_dadr["ball_x"]],
+             v[self.root_dadr["ball_z"]],
+             v[self.root_dadr["ball_spin"]]],
+            f,
+            [np.sin(self.controller.phase), np.cos(self.controller.phase)],
+            fsm,
+        ])
+        return obs.astype(np.float32)
+
+    def _info(self):
+        return {"boulders": self.boulders,
+                "ball_progress": self.progress,
+                "fsm_state": self.controller.state.name}
+
+
+def make_env(**kwargs):
+    return SisyphusEnv(**kwargs)

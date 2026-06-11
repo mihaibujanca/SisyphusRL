@@ -1,0 +1,385 @@
+"""Scripted Sisyphus controller.
+
+Architecture (reasoned from push mechanics, see PHYSICS.md):
+  - The body is a strut: feet planted BEHIND the pelvis, hands on the boulder.
+    Gravity tips the strut onto the ball; the ball's reaction closes the loop.
+  - Push force authority comes from stance geometry (how far the feet trail
+    the pelvis) with torso lean as trim. A PI loop on measured hand force
+    drives one scalar u in [0, 1] that maps to both.
+  - Feet are WORLD-ANCHORED. Stance foot targets never drag. A quick
+    (~0.3 s) catch-up step of one foot is triggered by events: the pelvis
+    advancing past a gap threshold. No step timing to tune; if the ball
+    does not move, the feet do not move. Stagger (left rear / right front)
+    is preserved; legs never cross.
+  - Torso pitch (unactuated root) is stabilized by hip-target offsets:
+    the PD reaction torque on the torso rights it (SIMBICON-style), applied
+    to stance legs only, clamped.
+  - Arms track the boulder surface by 2-link IK at hand_z, slightly above
+    ball center: the contact normal then presses the ball DOWN, so the ball
+    cannot ride over the hands.
+
+Sign conventions (verified against FK):
+  root_pitch: about +y, positive = lean uphill (+x).
+  Limb hinges: about -y, positive = swing distal link toward +x.
+  World forward angle of a limb = sum(joint angles) - root_pitch.
+  Ankle: positive = toes up. Toes point +x.
+"""
+
+from dataclasses import dataclass
+import enum
+
+import mujoco
+import numpy as np
+
+
+class State(enum.Enum):
+    PUSH = 0
+    RECOVER = 1
+    REACH = 2  # boulder out of hand reach: low lean, keep stepping toward it
+
+
+@dataclass
+class CTRL:
+    # Geometry
+    ball_r: float = 0.75
+    ball_center_z: float = 0.75
+    hand_z: float = 0.85          # near center height: max uphill force component
+                                  # and best lever (F = W*dCoM/z_hand), still
+                                  # above center (anti ride-over)
+    penetration: float = 0.015
+    l1: float = 0.28              # upper arm
+    l2: float = 0.27              # forearm pivot -> paddle center
+    leg_l1: float = 0.40
+    leg_l2: float = 0.40
+    ankle_sole: float = 0.045
+    ankle_range: float = 0.7
+
+    # Stance / posture
+    pelvis_h: float = 0.80
+    crouch_gain: float = 0.10     # pelvis drop at u = 1: frees horizontal leg reach
+    stagger: float = 0.30         # rear-to-front foot spacing
+    foot_mid0: float = -0.10      # stance center rel pelvis at u = 0
+    foot_mid_gain: float = -0.16  # ... plus this * u (PI output)
+    lean0: float = 0.20           # pitch target at u = 0
+    lean_gain: float = 0.25       # ... plus this * u
+    ankle_cop_gain: float = 0.0   # heel CoP comes from foot geometry, not toes-up
+                                  # commands (those rock the foot on its heel edge
+                                  # and ratchet it downhill)
+    lean_reach: float = 0.12      # pitch target when not in contact
+    recover_crouch: float = 0.06  # extra pelvis drop in RECOVER
+
+    # Force PI (drives u in [0, 1])
+    f_des: float = 90.0           # N; gravity pull on the ball is 76.7 N
+    ki_u: float = 0.4             # 1/s per 100 N error
+    kp_u: float = 0.05            # per 100 N error
+    u_init: float = 0.5
+    ema_alpha: float = 0.2
+    contact_lost_t: float = 0.5   # s without force -> REACH
+
+    # Stepping (event-driven): a foot steps when its gap to the pelvis exceeds
+    # its commanded rest gap by step_margin, i.e. only on actual progress.
+    step_margin: float = 0.06
+    pursuit_elbow: float = 0.25   # arms this straight while pushing -> step;
+                                  # ties stepping to actual ball motion (self-limiting)
+    min_spacing: float = 0.08     # feet never closer than this (no crossing)
+    step_len: float = 0.12        # shuffle: short strides keep the strut loaded;
+                                  # long strides open a multi-second weak window
+                                  # and the boulder rolls back through it
+    swing_t: float = 0.30         # s
+    step_lift: float = 0.06       # m
+    min_stance_t: float = 0.5     # s between steps
+    max_pelvis_lag: float = 0.20  # m; block steps only on runaway lag — the
+                                  # structural force-coupled lag of a hard push
+                                  # is ~0.15 (force / leg servo stiffness)
+    pelvis_slew: float = 0.35     # m/s pelvis command rate
+
+    # Stabilization
+    k_pitch_p: float = 1.5
+    k_pitch_d: float = 0.5
+    pitch_off_clamp: float = 0.35
+    k_ankle_p: float = 0.5
+    k_ankle_d: float = 0.2
+
+    # FSM
+    rollback_vel: float = -0.30
+    force_panic: float = 600.0
+    recover_hold: float = 0.3
+    reach_d: float = 1.75         # d beyond which hands cannot touch the ball
+
+    # Target smoothing
+    slew: float = 4.0             # rad/s
+
+
+class SisyphusController:
+    """10 absolute PD targets at 50 Hz.
+
+    Actuator order: hip_l, hip_r, knee_l, knee_r, ankle_l, ankle_r,
+                    shoulder_l, shoulder_r, elbow_l, elbow_r
+    """
+
+    def __init__(self, model: mujoco.MjModel, dt: float = 0.02, cfg: CTRL | None = None):
+        self.cfg = cfg or CTRL()
+        self.dt = dt
+        self.qadr = {n: model.joint(n).qposadr[0] for n in
+                     ["root_x", "root_z", "root_pitch", "ball_x", "ball_z", "ball_spin"]}
+        self.dadr = {n: model.joint(n).dofadr[0] for n in
+                     ["root_pitch", "ball_x", "root_x"]}
+        self.sh_l = model.body("uarm_l").id
+        self.sh_r = model.body("uarm_r").id
+        jids = [model.actuator_trnid[i, 0] for i in range(model.nu)]
+        self.act_qadr = np.array([model.jnt_qposadr[j] for j in jids])
+        self.ball_gid = model.geom("ball").id
+        ball_bid = model.body("ball").id
+        self.biped_gids = {g for g in range(model.ngeom)
+                           if model.geom_bodyid[g] not in (0, ball_bid)}
+        self.ctrlrange = model.actuator_ctrlrange.copy()
+        self.reset()
+
+    # ------------------------------------------------------------ lifecycle
+    def reset(self):
+        c = self.cfg
+        self.state = State.PUSH
+        self.t = 0.0
+        self.u = c.u_init
+        self.f_raw = 0.0
+        self.f_hat = 0.0
+        self.no_contact_t = 0.0
+        self.calm_time = 0.0
+        self.prev_u = None
+        self.phase = 0.0  # kept for the env observation; advances on steps
+        # world foot anchors: left rear, right front (matches reset pose)
+        mid = c.foot_mid0 + c.foot_mid_gain * self.u
+        self.anchor = np.array([mid - c.stagger / 2, mid + c.stagger / 2])
+        self.pelvis_des = 0.0
+        self.swing_leg = -1           # -1 = both planted
+        self.swing_s = 0.0            # swing progress 0..1
+        self.swing_from = 0.0
+        self.swing_to = 0.0
+        self.stance_t = 1e9
+
+    def notify_boulder(self, world_dx: float = 0.0):
+        """Called after the gauge re-center: shift world anchors accordingly."""
+        self.anchor += world_dx
+        self.pelvis_des += world_dx
+        if self.swing_leg >= 0:
+            self.swing_from += world_dx
+            self.swing_to += world_dx
+        self.state = State.PUSH
+
+    # -------------------------------------------------------------- control
+    def compute(self, model: mujoco.MjModel, data: mujoco.MjData) -> np.ndarray:
+        c = self.cfg
+        q, v = data.qpos, data.qvel
+        pelvis_x = q[self.qadr["root_x"]]
+        pelvis_z = q[self.qadr["root_z"]]
+        pitch = q[self.qadr["root_pitch"]]
+        pitch_vel = v[self.dadr["root_pitch"]]
+        ball_x = q[self.qadr["ball_x"]]
+        ball_vx = v[self.dadr["ball_x"]]
+        d = ball_x - pelvis_x
+
+        self.t += self.dt
+        self._measure_force(model, data)
+        self._fsm(d, ball_vx)
+
+        # --- force PI -> u -> stance geometry + lean ---
+        if self.state == State.PUSH:
+            e = (c.f_des - self.f_hat) / 100.0
+            self.u = float(np.clip(self.u + c.ki_u * e * self.dt + c.kp_u * e * 0.0, 0.0, 1.0))
+            pitch_t = c.lean0 + c.lean_gain * self.u
+        elif self.state == State.RECOVER:
+            pitch_t = c.lean0 + c.lean_gain  # full brace into the boulder
+        else:  # REACH
+            pitch_t = c.lean_reach
+        pitch_err = pitch - pitch_t
+
+        # --- stepping ---
+        pelvis_h = (c.pelvis_h - c.crouch_gain * self.u
+                    - (c.recover_crouch if self.state == State.RECOVER else 0.0))
+        if self.state != State.RECOVER:
+            # pursuit: the stance is too far behind the work point when the
+            # arms have straightened or the body hangs over-rotated on the ball
+            elbows = data.qpos[self.act_qadr[8:10]]
+            pursuit = (self.t > 1.0 and self.f_hat > 30.0
+                       and self.pelvis_des - pelvis_x < c.max_pelvis_lag
+                       and float(np.mean(elbows)) < c.pursuit_elbow)
+            self._step_machine(pelvis_x, c.foot_mid0 + c.foot_mid_gain * self.u, pursuit)
+
+        # --- legs: world anchors -> pelvis-frame IK ---
+        # Stance legs are referenced to where the pelvis SHOULD be, which makes
+        # the leg PD a stiff servo on pelvis position (otherwise pelvis x is a
+        # free variable and drifts). u presses the desired pelvis toward the ball.
+        u_eff = 1.0 if self.state == State.RECOVER else self.u
+        foot_mid_eff = c.foot_mid0 + c.foot_mid_gain * u_eff
+        # continuous pelvis command: anchor updates at step completion would
+        # otherwise yank the pelvis out from under the torso
+        target = self.anchor.mean() - foot_mid_eff
+        self.pelvis_des += np.clip(target - self.pelvis_des,
+                                   -c.pelvis_slew * self.dt, c.pelvis_slew * self.dt)
+        pelvis_x_des = self.pelvis_des
+        hip = np.empty(2)
+        knee = np.empty(2)
+        ankle_extra = np.zeros(2)
+        for i in range(2):
+            if i == self.swing_leg:
+                s = self.swing_s
+                fx_w = self.swing_from + (self.swing_to - self.swing_from) * _smooth(s)
+                fz_w = c.ankle_sole + c.step_lift * np.sin(np.pi * s)
+                fx = fx_w - pelvis_x          # swing foot lands at a world spot
+            else:
+                fx_w = self.anchor[i]
+                fz_w = c.ankle_sole
+                fx = fx_w - pelvis_x_des      # stance legs servo the pelvis
+            fz = fz_w - pelvis_h
+            hip[i], knee[i] = self._leg_ik(fx, fz, pitch)
+
+        # flat soles from MEASURED leg angles (targets may be servo-saturated;
+        # commanding the sole for an unrealized pose ratchets the feet downhill)
+        hip_q = data.qpos[self.act_qadr[0:2]]
+        knee_q = data.qpos[self.act_qadr[2:4]]
+        ankle = pitch - hip_q - knee_q
+        # stabilization on stance legs only; u biases CoP to the heels so
+        # gravity tips the body onto the boulder
+        for i in range(2):
+            if i != self.swing_leg:
+                hip[i] += np.clip(-c.k_pitch_p * pitch_err - c.k_pitch_d * pitch_vel,
+                                  -c.pitch_off_clamp, c.pitch_off_clamp)
+                ankle[i] += (-c.k_ankle_p * pitch_err - c.k_ankle_d * pitch_vel
+                             + c.ankle_cop_gain * u_eff)
+        ankle = np.clip(ankle + ankle_extra, -c.ankle_range, c.ankle_range)
+
+        # --- arms ---
+        sh, el = self._arm_ik(data, ball_x, pitch)
+
+        u_out = np.concatenate([hip, knee, ankle, sh, el])
+        u_out = np.clip(u_out, self.ctrlrange[:, 0], self.ctrlrange[:, 1])
+        if self.prev_u is None:
+            self.prev_u = data.qpos[self.act_qadr].copy()
+        du = np.clip(u_out - self.prev_u, -c.slew * self.dt, c.slew * self.dt)
+        self.prev_u = self.prev_u + du
+        return self.prev_u.copy()
+
+    # ------------------------------------------------------------- internal
+    def _measure_force(self, model, data):
+        c = self.cfg
+        wrench = np.zeros(6)
+        self.f_raw = 0.0
+        for i in range(data.ncon):
+            con = data.contact[i]
+            pair = {con.geom1, con.geom2}
+            if self.ball_gid in pair and pair & self.biped_gids:
+                mujoco.mj_contactForce(model, data, i, wrench)
+                self.f_raw += wrench[0]
+        self.f_hat += c.ema_alpha * (self.f_raw - self.f_hat)
+        self.no_contact_t = 0.0 if self.f_raw > 5.0 else self.no_contact_t + self.dt
+
+    def _fsm(self, d, ball_vx):
+        c = self.cfg
+        if self.state == State.PUSH:
+            if ball_vx < c.rollback_vel or self.f_hat > c.force_panic:
+                self.state = State.RECOVER
+                self.calm_time = 0.0
+            elif d > c.reach_d or self.no_contact_t > c.contact_lost_t:
+                self.state = State.REACH
+        elif self.state == State.RECOVER:
+            if ball_vx >= -0.05:
+                self.calm_time += self.dt
+                if self.calm_time > c.recover_hold:
+                    self.state = State.PUSH
+            else:
+                self.calm_time = 0.0
+        else:  # REACH
+            if self.f_hat > 20.0 and d < c.reach_d:
+                self.state = State.PUSH
+
+    def _step_machine(self, pelvis_x, foot_mid_eff, pursuit):
+        c = self.cfg
+        if self.swing_leg >= 0:
+            self.swing_s += self.dt / c.swing_t
+            if self.swing_s >= 1.0:
+                self.anchor[self.swing_leg] = self.swing_to
+                self.swing_leg = -1
+                self.stance_t = 0.0
+            return
+        self.stance_t += self.dt
+        if self.stance_t < c.min_stance_t:
+            return
+        rear = int(np.argmin(self.anchor))
+        front = 1 - rear
+        # rest gap = where the anchor would sit relative to the pelvis if no
+        # progress had been made; step on drift past it, or in pursuit of the
+        # ball pulling ahead (the pelvis is servo-locked to the anchors, so
+        # without the pursuit trigger the gait deadlocks)
+        rest_rear = c.stagger / 2 - foot_mid_eff
+        rest_front = -c.stagger / 2 - foot_mid_eff
+        # Step priority:
+        # 1. restore the stagger invariant (a wide split is what blocks the
+        #    pelvis: the rear leg hits its reach clamp)
+        # 2. pursuit extends the FRONT foot (nearly unloaded in the strut;
+        #    the rear leg is the loaded driver and must not be lifted first)
+        # 3. pelvis-drift safety triggers
+        split = self.anchor[front] - self.anchor[rear]
+        if split > c.stagger + 0.04:
+            self._start_step(rear, self.anchor[front] - c.stagger)
+        elif pursuit and split < c.stagger + c.step_len / 2:
+            self._start_step(front, self.anchor[front] + c.step_len)
+        elif (pelvis_x - self.anchor[rear]) - rest_rear > c.step_margin:
+            to = min(self.anchor[rear] + c.step_len, self.anchor[front] - c.min_spacing)
+            if to > self.anchor[rear] + 0.02:
+                self._start_step(rear, to)
+        elif (pelvis_x - self.anchor[front]) - rest_front > c.step_margin:
+            self._start_step(front, self.anchor[front] + c.step_len)
+
+    def _start_step(self, leg, to_x):
+        self.swing_leg = leg
+        self.swing_s = 0.0
+        self.swing_from = self.anchor[leg]
+        self.swing_to = to_x
+        self.phase += np.pi  # cosmetic gait phase for the observation
+
+    def _leg_ik(self, foot_x, foot_z, pitch):
+        """Hip/knee targets putting the ankle at (foot_x, foot_z) rel pelvis, world axes."""
+        c = self.cfg
+        r = np.hypot(foot_x, foot_z)
+        r = np.clip(r, 0.30, c.leg_l1 + c.leg_l2 - 0.005)
+        cos_b = np.clip((r**2 - c.leg_l1**2 - c.leg_l2**2) / (2 * c.leg_l1 * c.leg_l2), -1.0, 1.0)
+        beta = np.arccos(cos_b)  # knee bend, 0 = straight
+        leg_angle = np.arctan2(foot_x, -foot_z)
+        thigh_world = leg_angle + np.arctan2(c.leg_l2 * np.sin(beta),
+                                             c.leg_l1 + c.leg_l2 * np.cos(beta))
+        return thigh_world + pitch, -beta
+
+    def _arm_ik(self, data, ball_x, pitch):
+        """Paddle centers to (ball surface + penetration, hand_z); when out of
+        reach, the straight arm points at the target so the compression load
+        path stays aligned."""
+        c = self.cfg
+        zt = c.hand_z
+        dz_ball = zt - c.ball_center_z
+        x_surf = ball_x - np.sqrt(max(c.ball_r**2 - dz_ball**2, 1e-6))
+        xt = x_surf + c.penetration
+
+        sh = np.empty(2)
+        el = np.empty(2)
+        for i, bid in enumerate([self.sh_l, self.sh_r]):
+            sx, sz = data.xpos[bid][0], data.xpos[bid][2]
+            dx, dz = xt - sx, zt - sz
+            r = np.hypot(dx, dz)
+            alpha = np.arctan2(dx, -dz)
+            rmax = c.l1 + c.l2 - 0.005
+            if r >= rmax:
+                sh[i], el[i] = alpha + pitch + 0.05, 0.1
+                continue
+            r = max(r, 0.15)
+            cos_e = np.clip((r**2 - c.l1**2 - c.l2**2) / (2 * c.l1 * c.l2), -1.0, 1.0)
+            e = np.arccos(cos_e)
+            theta1 = alpha - np.arctan2(c.l2 * np.sin(e), c.l1 + c.l2 * np.cos(e))
+            sh[i] = theta1 + pitch
+            el[i] = e
+        return sh, el
+
+
+def _smooth(s: float) -> float:
+    """Smoothstep: zero velocity at both ends of the swing."""
+    s = np.clip(s, 0.0, 1.0)
+    return s * s * (3.0 - 2.0 * s)
