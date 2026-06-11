@@ -1,8 +1,11 @@
 """Gymnasium environment: residual actions on top of the scripted controller.
 
-The episode never ends by succeeding: when the boulder reaches the summit it
-teleports back to the bottom (the humanoid is gauge re-centered to x=0, which
-is exact because x-translation is a symmetry of the tilted-gravity scene).
+The episode never ends by succeeding — and the summit never pays. Press
+authority fatigues (controller stamina), so the boulder stalls short of
+SUMMIT_X and rolls back; an attempt ends when it is back at rest near the
+hands. Reward is a ratchet: it pays only for new per-attempt high-water
+marks, never refunds the fall, and re-arms on each new attempt. The summit
+bonus is kept on the books purely so the value function can hope for it.
 """
 
 from pathlib import Path
@@ -24,7 +27,7 @@ class SisyphusEnv(gym.Env):
     metadata = {"render_modes": ["rgb_array"], "render_fps": 50}
 
     def __init__(self, residual_scale: float = 0.15, render_mode: str | None = None,
-                 max_steps: int = 3000):
+                 max_steps: int = 9000):
         self.model = mujoco.MjModel.from_xml_path(str(SCENE))
         self.data = mujoco.MjData(self.model)
         self.frame_skip = 10
@@ -47,7 +50,7 @@ class SisyphusEnv(gym.Env):
         self.hi = m.actuator_ctrlrange[:, 1]
 
         self.action_space = gym.spaces.Box(-1.0, 1.0, (m.nu,), np.float32)
-        self.observation_space = gym.spaces.Box(-np.inf, np.inf, (35,), np.float32)
+        self.observation_space = gym.spaces.Box(-np.inf, np.inf, (37,), np.float32)
 
     # ------------------------------------------------------------------ api
     def reset(self, *, seed=None, options=None):
@@ -62,8 +65,11 @@ class SisyphusEnv(gym.Env):
         self._place_ball_at_hands()
         self.controller.reset()
         self.steps = 0
-        self.boulders = 0
         self.progress = 0.0
+        self.attempts = 1
+        self.summit_misses = 0
+        self.hwm = float(self.data.qpos[self.qadr["ball_x"]])
+        self._away = False  # armed once the boulder has clearly departed
         return self._obs(), self._info()
 
     def step(self, action):
@@ -80,18 +86,26 @@ class SisyphusEnv(gym.Env):
         ball_vx = self.data.qvel[self.root_dadr["ball_x"]]
         self.progress += ball_x - ball_x_before
 
-        boulder = False
-        if ball_x >= SUMMIT_X:
-            boulder = True
-            self.boulders += 1
-            self._sisyphus_reset()
+        # attempt bookkeeping: a new attempt starts when the boulder is back
+        # at rest near the hands, which re-arms the ratchet
+        if ball_x > 1.9:
+            self._away = True
+        if self._away and ball_x < 1.6 and abs(ball_vx) < 0.05:
+            self.attempts += 1
+            self.summit_misses += 1
+            self.hwm = ball_x
+            self._away = False
 
+        # ratchet: pay only for new per-attempt high-water marks; the fall is
+        # never refunded. The summit bonus is by construction never paid —
+        # it exists for the value function.
         f_total = self.controller.f_raw
-        reward = (4.0 * ball_vx
+        reward = (8.0 * max(0.0, ball_x - self.hwm) / self.dt
                   + 0.05
                   + (0.05 if f_total > 10.0 else 0.0)
-                  + (10.0 if boulder else 0.0)
+                  + (50.0 if ball_x >= SUMMIT_X else 0.0)
                   - 0.01 * float(action @ action))
+        self.hwm = max(self.hwm, ball_x)
 
         terminated = self._terminated()
         truncated = self.steps >= self.max_steps
@@ -144,15 +158,6 @@ class SisyphusEnv(gym.Env):
             q[self.model.joint(n).qposadr[0]] = v
         mujoco.mj_forward(self.model, self.data)
 
-    def _sisyphus_reset(self):
-        """Boulder back to the bottom; humanoid gauge re-centered to x ~ 0."""
-        q = self.data.qpos
-        shift = -self.data.body("torso").xpos[0]
-        q[self.qadr["root_x"]] += shift
-        mujoco.mj_forward(self.model, self.data)
-        self._place_ball_at_hands()
-        self.controller.notify_boulder(world_dx=shift)
-
     def _place_ball_at_hands(self):
         """Rest the boulder against the paddles (zero velocity, 5 mm gap)."""
         q, v = self.data.qpos, self.data.qvel
@@ -176,8 +181,12 @@ class SisyphusEnv(gym.Env):
         torso_z = q[self.qadr["root_z"]]
         d = q[self.qadr["ball_x"]] - self.data.body("torso").xpos[0]
         ball_z = q[self.qadr["ball_z"]]
+        # a returning boulder legitimately presses closer than a push ever
+        # would: loosen the proximity bound so rollbacks are survivable
+        ball_vx = self.data.qvel[self.root_dadr["ball_x"]]
+        d_min = 0.80 if ball_vx < -0.1 else 0.95
         return bool(abs(pitch) > 0.8 or torso_z < 0.55
-                    or d < 0.95 or d > 3.5 or ball_z > 1.0)
+                    or d < d_min or d > 3.5 or ball_z > 1.0)
 
     def _obs(self):
         d, q, v = self.data, self.data.qpos, self.data.qvel
@@ -198,11 +207,16 @@ class SisyphusEnv(gym.Env):
             f,
             [np.sin(self.controller.phase), np.cos(self.controller.phase)],
             fsm,
+            [self.controller.stamina,
+             np.tanh(q[self.qadr["ball_x"]] - self.hwm)],
         ])
         return obs.astype(np.float32)
 
     def _info(self):
-        return {"boulders": self.boulders,
+        return {"attempts": self.attempts,
+                "best_x": self.hwm,
+                "summit_misses": self.summit_misses,
+                "stamina": self.controller.stamina,
                 "ball_progress": self.progress,
                 "fsm_state": self.controller.state.name}
 

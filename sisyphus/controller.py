@@ -76,6 +76,13 @@ class CTRL:
     ema_alpha: float = 0.2
     contact_lost_t: float = 0.5   # s without force -> REACH
 
+    # Fatigue: press authority decays under sustained effort and recovers at
+    # rest. Temporally this IS the hill steepening: ~16 s of full press before
+    # exhaustion, which places the summit beyond the fatigue-limited range.
+    stamina_drain: float = 0.0625  # 1/s at full press
+    stamina_rec: float = 0.10      # 1/s at rest
+    stamina_floor: float = 0.25    # residual authority when exhausted
+
     # Stepping (event-driven): a foot steps when its gap to the pelvis exceeds
     # its commanded rest gap by step_margin, i.e. only on actual progress.
     step_margin: float = 0.06
@@ -97,6 +104,10 @@ class CTRL:
     catch_step_len: float = 0.18
     catch_swing_t: float = 0.20
     pelvis_slew: float = 0.35     # m/s pelvis command rate
+    yield_band: float = 0.10      # m; RECOVER slipping clutch: max uphill
+                                  # pelvis-servo offset against a shove —
+                                  # bounded braking instead of a rigid pull
+                                  # (topples) or zero stiffness (collapses)
 
     # Stabilization
     k_pitch_p: float = 1.5
@@ -146,6 +157,7 @@ class SisyphusController:
         self.state = State.PUSH
         self.t = 0.0
         self.u = c.u_init
+        self.stamina = 1.0
         self.f_raw = 0.0
         self.f_hat = 0.0
         self.no_contact_t = 0.0
@@ -191,16 +203,22 @@ class SisyphusController:
         if self.state == State.PUSH:
             e = (c.f_des - self.f_hat) / 100.0
             self.u = float(np.clip(self.u + c.ki_u * e * self.dt, 0.0, 1.0))
-            pitch_t = c.lean0 + c.lean_gain * self.u
-        elif self.state == State.RECOVER:
-            pitch_t = c.lean0 + c.lean_gain  # full brace into the boulder
-        else:  # REACH: the ball ran; stop pressing on air, get upright, chase
+        elif self.state == State.REACH:
+            # the ball ran; stop pressing on air, get upright, chase
             self.u += (0.3 - self.u) * min(1.0, 2.0 * self.dt)
-            pitch_t = c.lean_reach
+        # fatigue gates the single scalar pathway: the PI keeps demanding,
+        # the body stops delivering (RECOVER demands a full brace)
+        u_dem = 1.0 if self.state == State.RECOVER else self.u
+        self.stamina = float(np.clip(
+            self.stamina + self.dt * (c.stamina_rec * (1.0 - u_dem)
+                                      - c.stamina_drain * u_dem), 0.0, 1.0))
+        u_eff = u_dem * (c.stamina_floor + (1.0 - c.stamina_floor) * self.stamina)
+        pitch_t = (c.lean_reach if self.state == State.REACH
+                   else c.lean0 + c.lean_gain * u_eff)
         pitch_err = pitch - pitch_t
 
         # --- stepping ---
-        pelvis_h = (c.pelvis_h - c.crouch_gain * self.u
+        pelvis_h = (c.pelvis_h - c.crouch_gain * u_eff
                     - (c.recover_crouch if self.state == State.RECOVER else 0.0))
         if self.state != State.RECOVER:
             # emergency catch step: falling forward onto a yielding ball
@@ -217,19 +235,50 @@ class SisyphusController:
                        and (self.f_hat > 30.0 or self.state == State.REACH)
                        and ball_x - (front_x + c.step_len) > c.front_to_ball_min
                        and float(np.mean(elbows)) < c.pursuit_elbow)
-            self._step_machine(pelvis_x, c.foot_mid0 + c.foot_mid_gain * self.u, pursuit)
+            self._step_machine(pelvis_x, c.foot_mid0 + c.foot_mid_gain * u_eff,
+                               pursuit, ball_x=ball_x)
+        else:
+            # overwhelmed brace: the returning boulder shoves the strut over
+            # backward unless the biped yields ground. The step machine gets
+            # the swing slot first (ball evasion is the critical move); the
+            # backward pitch catch only fills a still-free slot.
+            self._step_machine(pelvis_x, c.foot_mid0 + c.foot_mid_gain * u_eff,
+                               pursuit=False, retreat=True, ball_x=ball_x)
+            if (self.t > 1.0 and self.swing_leg < 0
+                    and pitch_err < -c.catch_pitch_err and pitch_vel < 0):
+                rear = int(np.argmin(self.anchor))
+                # pelvis-referenced: the body is being shoved, so a step
+                # relative to the stale anchor lands nowhere useful; skip
+                # if the rear foot is already at the catch spot
+                mid = c.foot_mid0 + c.foot_mid_gain * u_eff
+                to = pelvis_x + mid - c.stagger / 2 - c.catch_step_len
+                if self.anchor[rear] > to + 0.02:
+                    self._start_step(rear, to, duration=c.catch_swing_t)
 
         # --- legs: world anchors -> pelvis-frame IK ---
         # Stance legs are referenced to where the pelvis SHOULD be, which makes
         # the leg PD a stiff servo on pelvis position (otherwise pelvis x is a
         # free variable and drifts). u presses the desired pelvis toward the ball.
-        u_eff = 1.0 if self.state == State.RECOVER else self.u
         foot_mid_eff = c.foot_mid0 + c.foot_mid_gain * u_eff
         # continuous pelvis command: anchor updates at step completion would
         # otherwise yank the pelvis out from under the torso
-        target = self.anchor.mean() - foot_mid_eff
-        self.pelvis_des += np.clip(target - self.pelvis_des,
-                                   -c.pelvis_slew * self.dt, c.pelvis_slew * self.dt)
+        if self.state == State.RECOVER:
+            # escort the rollback: command the pelvis to recede at the ball's
+            # own speed, so the encounter is a guided descent (relative
+            # velocity ~ 0), not an impulsive shove against a strut. The
+            # clutch cap bounds how far the servo may pull uphill of the
+            # actual pelvis; engage it with a slew — snap-releasing the
+            # press tension would itself pitch the torso over.
+            self.pelvis_des += min(0.0, ball_vx) * self.dt
+            cap = pelvis_x + c.yield_band
+            if self.pelvis_des > cap:
+                self.pelvis_des = max(cap, self.pelvis_des
+                                      - 4.0 * c.pelvis_slew * self.dt)
+        else:
+            target = self.anchor.mean() - foot_mid_eff
+            self.pelvis_des += np.clip(target - self.pelvis_des,
+                                       -c.pelvis_slew * self.dt,
+                                       c.pelvis_slew * self.dt)
         pelvis_x_des = self.pelvis_des
         hip = np.empty(2)
         knee = np.empty(2)
@@ -263,7 +312,13 @@ class SisyphusController:
         ankle = np.clip(ankle + ankle_extra, -c.ankle_range, c.ankle_range)
 
         # --- arms ---
-        sh, el = self._arm_ik(data, ball_x, pitch)
+        if self.state == State.RECOVER and pitch < 0.05:
+            # backward lean lost: hands OFF. Pressing the ball while pitched
+            # back is a positive-feedback topple — the press reaction is pure
+            # backward torque at hand height. The chock stops the boulder.
+            sh, el = np.full(2, 0.3), np.full(2, 1.2)
+        else:
+            sh, el = self._arm_ik(data, ball_x, pitch)
 
         u_out = np.concatenate([hip, knee, ankle, sh, el])
         u_out = np.clip(u_out, self.ctrlrange[:, 0], self.ctrlrange[:, 1])
@@ -306,7 +361,8 @@ class SisyphusController:
             if self.f_hat > 20.0 and d < c.reach_d:
                 self.state = State.PUSH
 
-    def _step_machine(self, pelvis_x, foot_mid_eff, pursuit):
+    def _step_machine(self, pelvis_x, foot_mid_eff, pursuit, retreat=False,
+                      ball_x=None):
         c = self.cfg
         if self.swing_leg >= 0:
             self.swing_s += self.dt / self.swing_dur
@@ -316,10 +372,36 @@ class SisyphusController:
                 self.stance_t = 0.0
             return
         self.stance_t += self.dt
-        if self.stance_t < c.min_stance_t:
-            return
         rear = int(np.argmin(self.anchor))
         front = 1 - rear
+        ball_surf = (ball_x - c.ball_r) if ball_x is not None else np.inf
+        # the ball must never roll onto the front foot: evade. Urgent —
+        # bypasses the stance-time gate, applies in both gait modes.
+        if self.anchor[front] > ball_surf - 0.15:
+            to = max(min(self.anchor[rear] + c.stagger, ball_surf - 0.20),
+                     self.anchor[rear] + c.min_spacing)
+            if to < self.anchor[front] - 0.01:
+                self._start_step(front, to, duration=c.catch_swing_t)
+                return
+        if retreat:
+            # backpedal, mirroring the forward drift triggers: the rear foot
+            # steps back when the receding pelvis falls behind its rest gap
+            # (with a step of lead); the front foot follows to restore the
+            # stagger. Keyed on the COMMANDED pelvis so the feet track the
+            # escort, not the lagging body. No stance-time gate.
+            pelvis_ref = min(pelvis_x, self.pelvis_des)
+            rest_rear = c.stagger / 2 - foot_mid_eff
+            if (pelvis_ref - self.anchor[rear]) - rest_rear < -c.step_margin:
+                self._start_step(rear, pelvis_ref - rest_rear - c.step_len,
+                                 duration=c.catch_swing_t)
+            elif self.anchor[front] - self.anchor[rear] > c.stagger + 0.04:
+                self._start_step(front,
+                                 min(self.anchor[rear] + c.stagger,
+                                     ball_surf - 0.20),
+                                 duration=c.catch_swing_t)
+            return
+        if self.stance_t < c.min_stance_t:
+            return
         # rest gap = where the anchor would sit relative to the pelvis if no
         # progress had been made; step on drift past it, or in pursuit of the
         # ball pulling ahead (the pelvis is servo-locked to the anchors, so
