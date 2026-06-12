@@ -16,7 +16,7 @@ def env():
 
 def test_spaces(env):
     obs, info = env.reset(seed=0)
-    assert obs.shape == (37,) and np.all(np.isfinite(obs))
+    assert obs.shape == (38,) and np.all(np.isfinite(obs))
     assert env.action_space.shape == (10,)
 
 
@@ -48,16 +48,15 @@ def test_scripted_push(env):
 
 
 def test_doomed_rollback(env):
-    """Fatigued in the slick zone, the boulder must stall and come back down.
-    The descent is slow (escorted / grinding past the biped) but monotonic;
-    the summit is never reached."""
+    """Past the slip threshold the whole hill turns to glass: the boulder
+    must slide back down — all the way, since grip only returns below
+    SLIP_OFF_X — and the summit is never reached."""
     env.reset(seed=0)
     shift = 6.5 - env.data.qpos[env.qadr["ball_x"]]
     env.data.qpos[env.qadr["root_x"]] += shift
     env.data.qpos[env.qadr["ball_x"]] = 6.5
     mujoco.mj_forward(env.model, env.data)
     env.controller.notify_boulder(world_dx=shift)
-    env.controller.stamina = 0.3
     env.hwm = 6.5
     a = np.zeros(10)
     max_x, min_x = 6.5, 6.5
@@ -66,7 +65,7 @@ def test_doomed_rollback(env):
         bx = env.data.qpos[env.qadr["ball_x"]]
         max_x, min_x = max(max_x, bx), min(min_x, bx)
     assert max_x < 7.9, f"summited at {max_x:.2f} m — the doom is not real"
-    assert min_x < 5.0, f"boulder only fell back to {min_x:.2f} m"
+    assert min_x < 3.0, f"boulder only slid back to {min_x:.2f} m"
 
 
 def test_ratchet_no_refund(env):

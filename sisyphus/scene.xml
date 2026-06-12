@@ -50,8 +50,13 @@
 
   <worldbody>
     <light directional="true" pos="0 -2 6" dir="0.1 0.3 -1" diffuse="0.9 0.9 0.9"/>
+    <!-- priority=3: the floor's friction wins every contact pair, so the
+         env's TEMPORAL slippage (env.py mutates geom_friction at runtime,
+         hysteresis on boulder-to-summit distance) governs all ground contact.
+         The whole hill turns to glass when the boulder nears the top and
+         regains grip only once it is back near the bottom. -->
     <geom name="floor" type="plane" size="60 4 0.1" contype="1" conaffinity="1"
-          friction="1.5 0.005 0.0002" material="grid"/>
+          priority="3" friction="1.5 0.005 0.0002" material="grid"/>
 
     <!-- Foot of the hill: a stone chock that arrests the boulder's rollback
          (the resting ball center sits at x ~ 1.05, clear below the spawn at
@@ -59,15 +64,6 @@
          ball ONLY (masks off + explicit pair) so the gait never trips on it. -->
     <geom name="chock" type="box" pos="0.24 0 0.15" size="0.06 0.5 0.15"
           contype="0" conaffinity="0" rgba="0.45 0.42 0.40 1"/>
-
-    <!-- The slick band: the summit approach is glassy rock. priority=2 makes
-         its friction (0.05) win over feet (1.5) and ball: nothing can stand
-         and push above x~5.9, so max reach + max throw tops out short of the
-         summit at 7.9. This is the doom, in the physics where no policy can
-         cheat it. -->
-    <geom name="slick" type="box" pos="7.65 0 0.005" size="1.75 4 0.005"
-          priority="2" friction="0.05 0.001 0.0001" contype="1" conaffinity="1"
-          rgba="0.72 0.82 0.92 0.85"/>
 
     <!-- Summit marker: visual only -->
     <geom name="flag_pole" type="cylinder" fromto="7.9 0 0  7.9 0 2.4" size="0.03"
@@ -150,6 +146,12 @@
        high-friction pads grip it (their friction torque locks rotation).
        See PHYSICS.md "grip lock". -->
   <contact>
+    <!-- pins ball-floor to the ball's original contact (condim 6, sliding
+         1.2, torsional/rolling as on the ball geom) — the floor's priority
+         would otherwise impose its own; env.py scales it with the slippage -->
+    <pair geom1="floor" geom2="ball" condim="6"
+          friction="1.2 1.2 0.01 0.002 0.002"
+          solref="0.01 1" solimp="0.9 0.95 0.001"/>
     <pair geom1="chock" geom2="ball" friction="1.0 1.0 0.005 0.0001 0.0001"/>
     <pair geom1="paddle_l" geom2="ball" friction="0.08 0.08 0.001 0.0001 0.0001"/>
     <pair geom1="paddle_r" geom2="ball" friction="0.08 0.08 0.001 0.0001 0.0001"/>

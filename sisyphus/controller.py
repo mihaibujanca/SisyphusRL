@@ -83,13 +83,13 @@ class CTRL:
     stamina_rec: float = 0.10     # 1/s at rest
     stamina_floor: float = 0.25   # residual authority when exhausted
 
-    # Slippage: the summit approach is slick, with sudden hysteretic
-    # dynamics — above slip_x_on grip collapses within ~0.3 s and only
-    # recovers once the boulder has fallen back below slip_x_off. This is
-    # the doom: press authority near the summit cannot hold the ball.
-    slip_x_on: float = 6.0
-    slip_x_off: float = 4.0
-    slip_rate: float = 3.0        # 1/s, both directions
+    # Slippage sense: mirrors the env's TEMPORAL hysteresis (env.py mutates
+    # the floor friction; these constants must match SLIP_ON_X/SLIP_OFF_X/
+    # SLIP_RATE there). When the world is glass the body stops pretending
+    # it can press, and gives the descent the right of way.
+    slip_x_on: float = 6.4
+    slip_x_off: float = 2.0
+    slip_rate: float = 8.0        # 1/s, both directions
     slip_floor: float = 0.15      # press authority retained at full slip
     stall_x: float = 5.5          # above this, a stall is unrecoverable by
                                   # construction (the slick band): escort
@@ -155,6 +155,8 @@ class SisyphusController:
                      ["root_pitch", "ball_x", "root_x"]}
         self.sh_l = model.body("uarm_l").id
         self.sh_r = model.body("uarm_r").id
+        self.foot_l = model.body("foot_l").id
+        self.foot_r = model.body("foot_r").id
         jids = [model.actuator_trnid[i, 0] for i in range(model.nu)]
         self.act_qadr = np.array([model.jnt_qposadr[j] for j in jids])
         self.ball_gid = model.geom("ball").id
@@ -240,12 +242,23 @@ class SisyphusController:
         lean0_eff = c.lean_reach + (c.lean0 - c.lean_reach) * (1.0 - self.slip)
         pitch_t = (c.lean_reach if self.state == State.REACH
                    else lean0_eff + c.lean_gain * u_eff)
+        # glass underfoot: leaning is what kills — stand neutral and ride
+        ski = self.slip > 0.7
+        if ski:
+            pitch_t = 0.0
         pitch_err = pitch - pitch_t
 
         # --- stepping ---
         pelvis_h = (c.pelvis_h - c.crouch_gain * u_eff
                     - (c.recover_crouch if self.state == State.RECOVER else 0.0))
-        if self.state != State.RECOVER:
+        if ski:
+            # world anchors are meaningless without friction: the feet slide
+            # with the body. Track them, plant nothing, ride it down. When
+            # grip returns the anchors are simply wherever the feet stopped.
+            self.anchor[0] = data.xpos[self.foot_l][0]
+            self.anchor[1] = data.xpos[self.foot_r][0]
+            self.swing_leg = -1
+        elif self.state != State.RECOVER:
             # emergency catch step: falling forward onto a yielding ball
             if (self.t > 1.0 and self.swing_leg < 0
                     and pitch_err > c.catch_pitch_err and pitch_vel > 0):
@@ -287,7 +300,9 @@ class SisyphusController:
         foot_mid_eff = c.foot_mid0 + c.foot_mid_gain * u_eff
         # continuous pelvis command: anchor updates at step completion would
         # otherwise yank the pelvis out from under the torso
-        if self.state == State.RECOVER:
+        if ski:
+            self.pelvis_des = pelvis_x
+        elif self.state == State.RECOVER:
             # escort the rollback — riding back while braking, never a rigid
             # wall (absorbing the ball's momentum as an impulse topples the
             # strut). Doomed: give way fully, and never slower than a
@@ -348,7 +363,7 @@ class SisyphusController:
         ankle = np.clip(ankle + ankle_extra, -c.ankle_range, c.ankle_range)
 
         # --- arms ---
-        if self.state == State.RECOVER and doomed and pitch < 0.05:
+        if ski or (self.state == State.RECOVER and doomed and pitch < 0.05):
             # backward lean lost: hands OFF. Pressing the ball while pitched
             # back is a positive-feedback topple — the press reaction is pure
             # backward torque at hand height. The chock stops the boulder.

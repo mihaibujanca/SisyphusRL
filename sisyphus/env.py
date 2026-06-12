@@ -22,6 +22,18 @@ SUMMIT_X = 7.9
 BALL_CENTER_Z = 0.75
 BALL_R = 0.75
 
+# Temporal slippage with hysteresis: the SAME hill turns to glass under
+# success. Boulder close to the summit -> ground friction collapses within
+# ~0.15 s everywhere; it returns just as suddenly, but only once the boulder
+# has slid far back down. Path-dependent state, applied to the physics
+# (floor has contact priority), so no policy can cheat it — and it is part
+# of the observation because no instantaneous pose reveals a latch.
+SLIP_ON_X = 6.4    # boulder beyond this -> slip latches on
+SLIP_OFF_X = 2.0   # boulder back below this -> grip returns
+SLIP_RATE = 8.0    # 1/s: full transition in ~0.13 s, both directions
+FLOOR_MU = 1.5
+FLOOR_MU_SLIP = 0.03
+
 
 class SisyphusEnv(gym.Env):
     metadata = {"render_modes": ["rgb_array"], "render_fps": 50}
@@ -49,8 +61,14 @@ class SisyphusEnv(gym.Env):
         self.lo = m.actuator_ctrlrange[:, 0]
         self.hi = m.actuator_ctrlrange[:, 1]
 
+        self._floor_gid = m.geom("floor").id
+        ball_gid = m.geom("ball").id
+        self._bf_pair = next(
+            i for i in range(m.npair)
+            if {m.pair_geom1[i], m.pair_geom2[i]} == {self._floor_gid, ball_gid})
+        self._bf_mu = float(m.pair_friction[self._bf_pair, 0])
         self.action_space = gym.spaces.Box(-1.0, 1.0, (m.nu,), np.float32)
-        self.observation_space = gym.spaces.Box(-np.inf, np.inf, (37,), np.float32)
+        self.observation_space = gym.spaces.Box(-np.inf, np.inf, (38,), np.float32)
 
     # ------------------------------------------------------------------ api
     def reset(self, *, seed=None, options=None):
@@ -69,10 +87,20 @@ class SisyphusEnv(gym.Env):
         self.attempts = 1
         self.summit_misses = 0
         self.hwm = float(self.data.qpos[self.qadr["ball_x"]])
+        self.slip = 0.0
+        self._apply_slip()
         return self._obs(), self._info()
 
     def step(self, action):
         action = np.asarray(action, dtype=np.float64)
+        # temporal slippage (see constants above): hysteresis on the
+        # boulder's distance to the summit drives the whole floor's friction
+        bx = self.data.qpos[self.qadr["ball_x"]]
+        if bx > SLIP_ON_X:
+            self.slip = min(1.0, self.slip + SLIP_RATE * self.dt)
+        elif bx < SLIP_OFF_X:
+            self.slip = max(0.0, self.slip - SLIP_RATE * self.dt)
+        self._apply_slip()
         u = self.controller.compute(self.model, self.data)
         ctrl = np.clip(u + self.residual_scale * action, self.lo, self.hi)
         self.data.ctrl[:] = ctrl
@@ -126,6 +154,15 @@ class SisyphusEnv(gym.Env):
             self._renderer = None
 
     # ------------------------------------------------------------- internal
+    def _apply_slip(self):
+        """Purely dynamical: friction has no rendering, the grid material
+        never changes — the hill just becomes glass."""
+        s = self.slip
+        self.model.geom_friction[self._floor_gid, 0] = (
+            FLOOR_MU * (1.0 - s) + FLOOR_MU_SLIP * s)
+        self.model.pair_friction[self._bf_pair, 0:2] = (
+            self._bf_mu * (1.0 - s) + FLOOR_MU_SLIP * s)
+
     def _build_ready_pose(self):
         """Braced push stance generated from the controller's own IK."""
         c = self.controller.cfg
@@ -211,7 +248,8 @@ class SisyphusEnv(gym.Env):
             [np.sin(self.controller.phase), np.cos(self.controller.phase)],
             fsm,
             [self.controller.stamina,
-             np.tanh(q[self.qadr["ball_x"]] - self.hwm)],
+             np.tanh(q[self.qadr["ball_x"]] - self.hwm),
+             self.slip],
         ])
         return obs.astype(np.float32)
 
@@ -220,7 +258,7 @@ class SisyphusEnv(gym.Env):
                 "best_x": self.hwm,
                 "summit_misses": self.summit_misses,
                 "stamina": self.controller.stamina,
-                "slip": self.controller.slip,
+                "slip": self.slip,
                 "ball_progress": self.progress,
                 "fsm_state": self.controller.state.name}
 
