@@ -52,8 +52,67 @@ anti-ride-over margin.
   world angle is (joint sum) − pitch. MJCF parses angles as DEGREES unless
   `<compiler angle="radian"/>` is set.
 
+## The slick band & the unreachable summit (phase 2: the doom)
+
+The summit flag is at x = 7.9. A floor strip from x = 5.9 has friction 0.05 with
+`priority=2` (its friction wins over the feet's 1.5): nothing can stand and push
+above 5.9. The doom lives in the physics, not in controller targets — a learned
+policy's residuals cannot cheat it.
+
+Reach bound: feet at 5.9, torso at ~6.16 (stance offset), hands at most
+`reach_d = 1.75` ahead of the torso → max ball-center contact ≈ 7.9 at zero
+force. Throw bound: max sustained pace ~0.45 m/s, launch bursts ~1 m/s from
+ball ≈ 7.0; ballistic deceleration on the slope is `g·sin9° / (1 + 2/5)` ≈
+1.1 m/s², so a 1 m/s launch coasts +0.45 m → ~7.5 m. Both bounds fall short
+of 7.9. Measured policy maximum: 7.65 m.
+
+Slippage hysteresis (controller): grip latches OFF when the ball crosses 6.0
+and only relatches ON below 4.0 (`slip_rate` 3/s — sudden both ways). The slip
+gates the press scalar, the baseline lean (lean0 alone holds ~40 N through the
+strut geometry), and the hand targets (the arm position-servos are stiff enough
+to hold the 58.6 N ball at zero command, so "weak grip" must mean hovering at
+the surface, not pressing in). The latch forces the full descent: no pinned
+equilibrium mid-slope between 4.0 and 6.0.
+
+Fatigue is texture, not doom: stamina drains at 0.02/s under full press and
+recovers at rest, gating the same scalar pathway. The biped meets the rollback
+strong; exhaustion only decides how the LATER attempts look.
+
+## The chock (the foot of the hill)
+
+The world is an infinite slope — without a rest point, a boulder that outruns
+the biped accelerates forever and the cycle can never re-arm. A stone chock at
+x ≈ 0.24 (ball rests at ~1.05, clear below the spawn) collides with the ball
+ONLY (explicit contact pair, masks off) so the gait never trips on it. The
+myth needs the boulder to rest at the bottom; the deleted summit-teleport had
+been quietly providing that service.
+
+## Ratchet reward (why he doesn't quit)
+
+Dense `4·ball_vx` refunds the rollback: over a full cycle it nets ~0, so the
+optimal policy refuses the task and farms the alive bonus. The ratchet pays
+`8·max(0, ball_x − hwm)/dt` only for NEW per-attempt high-water marks: the
+climb pays once, the fall is never refunded, and a new attempt (boulder ≥1 m
+below the hwm, at rest) re-arms `hwm` low so the next climb pays fresh. The
+50.0 summit bonus stays on the books — by construction never paid; it exists
+so the value function can hope for it.
+
+## RECOVER = escort, not wall (rollback survival)
+
+A rigid brace absorbing a returning 38 kg boulder takes its momentum as an
+impulse at hand height — a guaranteed backward-toppling couple. RECOVER
+instead rides back while braking: the pelvis target recedes with the ball
+(doomed: at least a deliberate 0.25 m/s walk-away — matching a static ball is
+a lean-on deadlock that pins it; strong: 0.6× the ball's speed, converging to
+a hold), bounded by a symmetric ±0.10 m yield band so the leg servo never
+leads the body into a couple in either direction. Retreat steps mirror the
+forward drift triggers; the front foot evades the ball's surface with top
+priority; hands release when the backward lean is lost.
+
 ## Known limitation
 
-The press→step→press trudge advances in bursts (~0.6 m/45 s) and can stall at the
-hold equilibrium with arms extended. The scripted controller is the stable baseline;
-the residual PPO layer (train_ppo.py) is the intended fix for cadence.
+The scripted base still falls in low-stamina slick-zone rollbacks (the escort
+backpedal tops out below free-roll speed). Graceful eternal cycling is the
+fine-tuned policy's job (`train_ppo.py --init-from`), not the scripted base's;
+the smoke tests pin what the base guarantees: the trudge, the doom, and the
+no-refund ratchet.

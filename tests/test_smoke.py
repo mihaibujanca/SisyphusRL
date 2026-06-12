@@ -86,9 +86,9 @@ def test_ratchet_no_refund(env):
     env.data.qvel[env.root_dadr["ball_x"]] = -0.5
     roll_r = []
     for _ in range(50):
-        _, r, _, _, _ = env.step(a)
-        if env.data.qvel[env.root_dadr["ball_x"]] < -0.05:
-            roll_r.append(r)
+        _, r, term, _, _ = env.step(a)
+        if env.data.qvel[env.root_dadr["ball_x"]] < -0.05 and not term:
+            roll_r.append(r)  # term excluded: fall penalty is not a refund
     assert len(roll_r) > 10
     assert sum(roll_r) >= -0.5, f"rollback refunded: {sum(roll_r):.2f}"
     # the boulder settles at the chock -> new attempt, hwm re-armed low

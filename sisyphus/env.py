@@ -105,6 +105,12 @@ class SisyphusEnv(gym.Env):
         self.hwm = max(self.hwm, ball_x)
 
         terminated = self._terminated()
+        if terminated:
+            # dying must cost more than walking the boulder down: with
+            # gamma=0.99 the post-descent re-climb is beyond the value
+            # horizon, so without this, death re-arms the ratchet cheaper
+            # than the descent does (the reset becomes the mercy again)
+            reward -= 100.0
         truncated = self.steps >= self.max_steps
         return self._obs(), reward, terminated, truncated, self._info()
 
