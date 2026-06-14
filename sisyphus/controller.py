@@ -77,9 +77,10 @@ class CTRL:
     contact_lost_t: float = 0.5   # s without force -> REACH
 
     # Fatigue: press authority decays under sustained effort and recovers at
-    # rest. With slippage as the doom, fatigue is texture: drain gentle
-    # enough that the biped still has strength to survive the rollback.
-    stamina_drain: float = 0.02    # 1/s at full press
+    # rest. Slippage is THE doom; fatigue is barely-there texture so the
+    # cycle is never a stamina stall — the boulder must always SLIP back,
+    # not hang on a tired body.
+    stamina_drain: float = 0.005   # 1/s at full press
     stamina_rec: float = 0.10     # 1/s at rest
     stamina_floor: float = 0.25   # residual authority when exhausted
 
@@ -87,11 +88,11 @@ class CTRL:
     # the floor friction; these constants must match SLIP_ON_X/SLIP_OFF_X/
     # SLIP_RATE there). When the world is glass the body stops pretending
     # it can press, and gives the descent the right of way.
-    slip_x_on: float = 6.4
+    slip_x_on: float = 5.0
     slip_x_off: float = 2.0
     slip_rate: float = 8.0        # 1/s, both directions
     slip_floor: float = 0.15      # press authority retained at full slip
-    stall_x: float = 5.5          # above this, a stall is unrecoverable by
+    stall_x: float = 4.5          # above this, a stall is unrecoverable by
                                   # construction (the slick band): escort
                                   # immediately instead of waiting for the
                                   # rollback to build closing speed
@@ -242,10 +243,12 @@ class SisyphusController:
         lean0_eff = c.lean_reach + (c.lean0 - c.lean_reach) * (1.0 - self.slip)
         pitch_t = (c.lean_reach if self.state == State.REACH
                    else lean0_eff + c.lean_gain * u_eff)
-        # glass underfoot: leaning is what kills — stand neutral and ride
-        ski = self.slip > 0.7
+        # glass underfoot: a forward lean with no traction faceplants over
+        # the ball. Sit BACK and low — CoM behind and under the feet — and
+        # ride the slope down like a sled.
+        ski = self.slip > 0.5
         if ski:
-            pitch_t = 0.0
+            pitch_t = -0.15
         pitch_err = pitch - pitch_t
 
         # --- stepping ---
@@ -253,11 +256,14 @@ class SisyphusController:
                     - (c.recover_crouch if self.state == State.RECOVER else 0.0))
         if ski:
             # world anchors are meaningless without friction: the feet slide
-            # with the body. Track them, plant nothing, ride it down. When
-            # grip returns the anchors are simply wherever the feet stopped.
+            # with the body. Track them, plant nothing, ride it down. Feet
+            # planted slightly AHEAD (downhill) of the pelvis so the CoM
+            # trails them — the stable sledding posture against forward
+            # topple. When grip returns the anchors are wherever they stopped.
             self.anchor[0] = data.xpos[self.foot_l][0]
             self.anchor[1] = data.xpos[self.foot_r][0]
             self.swing_leg = -1
+            pelvis_h -= 0.12  # crouch low; CoM down
         elif self.state != State.RECOVER:
             # emergency catch step: falling forward onto a yielding ball
             if (self.t > 1.0 and self.swing_leg < 0

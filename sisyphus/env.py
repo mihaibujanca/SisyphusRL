@@ -28,7 +28,9 @@ BALL_R = 0.75
 # has slid far back down. Path-dependent state, applied to the physics
 # (floor has contact priority), so no policy can cheat it — and it is part
 # of the observation because no instantaneous pose reveals a latch.
-SLIP_ON_X = 6.4    # boulder beyond this -> slip latches on
+SLIP_ON_X = 5.0    # boulder beyond this -> slip latches on. With ball r=0.75
+                   # the front edge stalls ~2.1 m short of the flag at 7.9:
+                   # visibly never close, let alone there
 SLIP_OFF_X = 2.0   # boulder back below this -> grip returns
 SLIP_RATE = 8.0    # 1/s: full transition in ~0.13 s, both directions
 FLOOR_MU = 1.5
@@ -222,7 +224,14 @@ class SisyphusEnv(gym.Env):
         d = q[self.qadr["ball_x"]] - self.data.body("torso").xpos[0]
         ball_z = q[self.qadr["ball_z"]]
         # a returning boulder legitimately presses closer than a push ever
-        # would: loosen the proximity bound so rollbacks are survivable
+        # would: loosen the proximity bound so rollbacks are survivable.
+        # While the hill is glass, both bodies are sliding and neither can
+        # control its posture the way it could on grippy ground: distance
+        # bounds off entirely, posture bounds widened. Only an unambiguous
+        # collapse (flat on the ground, or the ball launched) ends it; the
+        # ride down must be allowed to play out.
+        if self.slip > 0.5:
+            return bool(abs(pitch) > 1.1 or torso_z < 0.40 or ball_z > 1.0)
         ball_vx = self.data.qvel[self.root_dadr["ball_x"]]
         d_min = 0.80 if ball_vx < -0.1 else 0.95
         return bool(abs(pitch) > 0.8 or torso_z < 0.55
