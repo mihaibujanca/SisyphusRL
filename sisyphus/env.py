@@ -34,7 +34,9 @@ SLIP_ON_X = 5.0    # boulder beyond this -> slip latches on. With ball r=0.75
 SLIP_OFF_X = 2.0   # boulder back below this -> grip returns
 SLIP_RATE = 8.0    # 1/s: full transition in ~0.13 s, both directions
 FLOOR_MU = 1.5
-FLOOR_MU_SLIP = 0.03
+FLOOR_MU_SLIP = 0.09   # below tan(9°)=0.158 so the boulder still slides back,
+                       # but high enough that the slide is a roll-back, not a
+                       # violent frictionless crash
 
 
 class SisyphusEnv(gym.Env):
@@ -64,7 +66,7 @@ class SisyphusEnv(gym.Env):
         self.hi = m.actuator_ctrlrange[:, 1]
 
         self._floor_gid = m.geom("floor").id
-        ball_gid = m.geom("ball").id
+        self._ball_gid = ball_gid = m.geom("ball").id
         self._bf_pair = next(
             i for i in range(m.npair)
             if {m.pair_geom1[i], m.pair_geom2[i]} == {self._floor_gid, ball_gid})
@@ -157,9 +159,17 @@ class SisyphusEnv(gym.Env):
 
     # ------------------------------------------------------------- internal
     def _apply_slip(self):
-        """Purely dynamical: friction has no rendering, the grid material
-        never changes — the hill just becomes glass."""
+        """Purely dynamical (no rendering — grid material never changes): the
+        hill turns to glass UNDER THE BOULDER. Only the ball-floor contact
+        loses friction, so the unheld boulder slides back down the slope;
+        the biped's boots keep their grip on the same stone and stay upright.
+        The boulder's return is driven by the controller releasing its press
+        (slip gates u_eff to ~0); the slick contact just makes it a slide."""
         s = self.slip
+        # the whole patch of hill turns to glass: floor friction collapses
+        # for both the boulder and the biped's boots ("the same space becomes
+        # slippery"), so when the press is released both slide back down the
+        # slope together until grip returns near the bottom.
         self.model.geom_friction[self._floor_gid, 0] = (
             FLOOR_MU * (1.0 - s) + FLOOR_MU_SLIP * s)
         self.model.pair_friction[self._bf_pair, 0:2] = (
@@ -225,13 +235,14 @@ class SisyphusEnv(gym.Env):
         ball_z = q[self.qadr["ball_z"]]
         # a returning boulder legitimately presses closer than a push ever
         # would: loosen the proximity bound so rollbacks are survivable.
-        # While the hill is glass, both bodies are sliding and neither can
-        # control its posture the way it could on grippy ground: distance
-        # bounds off entirely, posture bounds widened. Only an unambiguous
-        # collapse (flat on the ground, or the ball launched) ends it; the
-        # ride down must be allowed to play out.
+        # While the hill is glass the episode never ends: the boulder must be
+        # allowed to slide ALL the way back to the bottom on camera. Ending
+        # mid-slide is exactly the abrupt reset that reads as a "teleport"
+        # (the ball snaps from mid-slope back to the hands). Whatever the
+        # biped does, we wait until grip returns and the ball is down before
+        # any termination can fire.
         if self.slip > 0.5:
-            return bool(abs(pitch) > 1.1 or torso_z < 0.40 or ball_z > 1.0)
+            return False
         ball_vx = self.data.qvel[self.root_dadr["ball_x"]]
         d_min = 0.80 if ball_vx < -0.1 else 0.95
         return bool(abs(pitch) > 0.8 or torso_z < 0.55

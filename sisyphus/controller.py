@@ -238,32 +238,39 @@ class SisyphusController:
         u_eff = (u_dem
                  * (c.stamina_floor + (1.0 - c.stamina_floor) * self.stamina)
                  * (1.0 - (1.0 - c.slip_floor) * self.slip))
+        if self.slip > 0.5:
+            # the hill is glass under the boulder: pressing is futile (the
+            # ball just slides) and dangerous (lurching after an unholdable
+            # ball collapses the stance). Let go completely — zero press,
+            # stand up straight on the grippy stone, and let it go.
+            u_eff = 0.0
         # slip gates the BASELINE lean too: lean0 alone holds ~40+ N via the
         # strut geometry, which would pin the ball mid-slope despite "slipping"
         lean0_eff = c.lean_reach + (c.lean0 - c.lean_reach) * (1.0 - self.slip)
         pitch_t = (c.lean_reach if self.state == State.REACH
                    else lean0_eff + c.lean_gain * u_eff)
-        # glass underfoot: a forward lean with no traction faceplants over
-        # the ball. Sit BACK and low — CoM behind and under the feet — and
-        # ride the slope down like a sled.
+        # boulder slipping away: stop chasing it. Brace firmly UPHILL (toward
+        # the descending ball) — keeps the CoM over the feet against the
+        # body's own backward-toppling tendency on the slope, and meets the
+        # ball's slide rather than getting bowled over backward.
         ski = self.slip > 0.5
         if ski:
-            pitch_t = -0.15
+            pitch_t = 0.30
         pitch_err = pitch - pitch_t
 
         # --- stepping ---
         pelvis_h = (c.pelvis_h - c.crouch_gain * u_eff
                     - (c.recover_crouch if self.state == State.RECOVER else 0.0))
         if ski:
-            # world anchors are meaningless without friction: the feet slide
-            # with the body. Track them, plant nothing, ride it down. Feet
-            # planted slightly AHEAD (downhill) of the pelvis so the CoM
-            # trails them — the stable sledding posture against forward
-            # topple. When grip returns the anchors are wherever they stopped.
-            self.anchor[0] = data.xpos[self.foot_l][0]
-            self.anchor[1] = data.xpos[self.foot_r][0]
-            self.swing_leg = -1
-            pelvis_h -= 0.12  # crouch low; CoM down
+            # give way before the descending boulder: keep stepping the feet
+            # down-slope so the biped is never a wall the ball jams against.
+            # The uphill foot lifts and lands downhill of the other, marching
+            # the pair down ahead of the ball.
+            front = int(np.argmax(self.anchor))
+            rear = int(np.argmin(self.anchor))
+            if self.swing_leg < 0:
+                self._start_step(front, self.anchor[rear] - c.step_len,
+                                 duration=c.catch_swing_t)
         elif self.state != State.RECOVER:
             # emergency catch step: falling forward onto a yielding ball
             if (self.t > 1.0 and self.swing_leg < 0
@@ -306,8 +313,15 @@ class SisyphusController:
         foot_mid_eff = c.foot_mid0 + c.foot_mid_gain * u_eff
         # continuous pelvis command: anchor updates at step completion would
         # otherwise yank the pelvis out from under the torso
-        if ski:
-            self.pelvis_des = pelvis_x
+        if self.slip > 0.5:
+            # pelvis tracks the down-marching feet (keeps the body vertical
+            # over its base while retreating; receding ahead of the feet is
+            # what topples it backward). Faster slew so it keeps up with the
+            # quick give-way steps.
+            target = self.anchor.mean() - foot_mid_eff
+            self.pelvis_des += np.clip(target - self.pelvis_des,
+                                       -2.0 * c.pelvis_slew * self.dt,
+                                       2.0 * c.pelvis_slew * self.dt)
         elif self.state == State.RECOVER:
             # escort the rollback — riding back while braking, never a rigid
             # wall (absorbing the ball's momentum as an impulse topples the
@@ -409,6 +423,14 @@ class SisyphusController:
 
     def _fsm(self, d, ball_vx, doomed):
         c = self.cfg
+        # glass under the boulder: release and back away, no matter what the
+        # ball is doing this instant (it may still be coasting up on the
+        # lunge's momentum — pushing more only collapses the stance)
+        if self.slip > 0.5:
+            if self.state != State.RECOVER:
+                self.state = State.RECOVER
+                self.calm_time = 0.0
+            return
         if self.state == State.PUSH:
             stalled = doomed and ball_vx < 0.05 and self.t > 1.0
             if ball_vx < c.rollback_vel or self.f_hat > c.force_panic or stalled:
