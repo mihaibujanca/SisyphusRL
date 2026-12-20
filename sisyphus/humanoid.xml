@@ -1,0 +1,128 @@
+<mujoco model="humanoid">
+  <!-- Slope frame: flat floor + gravity tilted 9 deg about y. Uphill = +x.
+       g*sin(9deg)=1.535, g*cos(9deg)=9.690 -->
+  <compiler angle="radian"/>
+  <!-- elliptic cone + impratio: stiff tangential contacts, no friction creep -->
+  <option integrator="implicitfast" timestep="0.002" gravity="-1.535 0 -9.690"
+          cone="elliptic" impratio="10"/>
+
+  <visual>
+    <global offwidth="1280" offheight="720"/>
+    <map shadowclip="3"/>
+    <quality shadowsize="4096"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.45 0.6 0.85" rgb2="0.9 0.9 0.95" width="32" height="512"/>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.25 0.3 0.35" rgb2="0.32 0.38 0.44" width="512" height="512"/>
+    <material name="grid" texture="grid" texrepeat="2 2" texuniform="true" reflectance="0.1"/>
+  </asset>
+
+  <default>
+    <joint limited="true" damping="1" armature="0.01"/>
+    <geom contype="1" conaffinity="0" condim="3" friction="1.5 0.005 0.0002"
+          solref="0.01 1" solimp="0.9 0.95 0.001"/>
+    <position inheritrange="1"/>
+    <default class="hip">
+      <joint range="-0.9 1.2"/>
+      <position kp="300" kv="30" forcerange="-200 200"/>
+    </default>
+    <default class="knee">
+      <joint range="-2.4 0"/>
+      <position kp="300" kv="30" forcerange="-200 200"/>
+    </default>
+    <default class="ankle">
+      <joint range="-0.7 0.7"/>
+      <position kp="150" kv="15" forcerange="-120 120"/>
+    </default>
+    <default class="shoulder">
+      <joint range="-1.2 2.0"/>
+      <position kp="200" kv="20" forcerange="-120 120"/>
+    </default>
+    <default class="elbow">
+      <joint range="0 2.3"/>
+      <position kp="150" kv="15" forcerange="-90 90"/>
+    </default>
+    <default class="free2d">
+      <joint limited="false" damping="0" armature="0"/>
+    </default>
+  </default>
+
+  <worldbody>
+    <light directional="true" pos="0 -2 6" dir="0.1 0.3 -1" diffuse="0.9 0.9 0.9"/>
+    <geom name="floor" type="plane" size="60 4 0.1" contype="1" conaffinity="1"
+          friction="1.5 0.005 0.0002" material="grid"/>
+
+    <!-- Biped. Sagittal-plane root: slide x, slide z, hinge y.
+         root_pitch: axis +y, positive = lean uphill (+x).
+         All limb hinges: axis -y, positive = swing distal link toward +x. -->
+    <!-- body at origin: root slide qpos are absolute world coordinates -->
+    <body name="torso" pos="0 0 0">
+      <joint name="root_x" class="free2d" type="slide" axis="1 0 0"/>
+      <joint name="root_z" class="free2d" type="slide" axis="0 0 1"/>
+      <joint name="root_pitch" type="hinge" axis="0 1 0" class="free2d"/>
+      <camera name="side" mode="trackcom" pos="0 -4.5 0.4" xyaxes="0.98769 0 -0.15643 0.15643 0 0.98769"/>
+      <geom name="torso" type="capsule" fromto="0 0 0  0 0 0.50" size="0.09" mass="20" rgba="0.7 0.6 0.5 1"/>
+      <geom name="head" type="sphere" pos="0 0 0.64" size="0.09" mass="4" rgba="0.7 0.6 0.5 1"/>
+
+      <body name="thigh_l" pos="0 0.08 0">
+        <joint name="hip_l" class="hip" type="hinge" axis="0 -1 0"/>
+        <geom name="thigh_l" type="capsule" fromto="0 0 0  0 0 -0.40" size="0.06" mass="5" rgba="0.6 0.5 0.45 1"/>
+        <body name="shin_l" pos="0 0 -0.40">
+          <joint name="knee_l" class="knee" type="hinge" axis="0 -1 0"/>
+          <geom name="shin_l" type="capsule" fromto="0 0 0  0 0 -0.39" size="0.05" mass="3" rgba="0.6 0.5 0.45 1"/>
+          <body name="foot_l" pos="0 0 -0.40">
+            <joint name="ankle_l" class="ankle" type="hinge" axis="0 -1 0"/>
+            <geom name="foot_l" type="box" pos="0.02 0 -0.025" size="0.14 0.05 0.02" mass="1.5" rgba="0.4 0.35 0.3 1"/>
+          </body>
+        </body>
+      </body>
+
+      <body name="thigh_r" pos="0 -0.08 0">
+        <joint name="hip_r" class="hip" type="hinge" axis="0 -1 0"/>
+        <geom name="thigh_r" type="capsule" fromto="0 0 0  0 0 -0.40" size="0.06" mass="5" rgba="0.55 0.45 0.4 1"/>
+        <body name="shin_r" pos="0 0 -0.40">
+          <joint name="knee_r" class="knee" type="hinge" axis="0 -1 0"/>
+          <geom name="shin_r" type="capsule" fromto="0 0 0  0 0 -0.39" size="0.05" mass="3" rgba="0.55 0.45 0.4 1"/>
+          <body name="foot_r" pos="0 0 -0.40">
+            <joint name="ankle_r" class="ankle" type="hinge" axis="0 -1 0"/>
+            <geom name="foot_r" type="box" pos="0.02 0 -0.025" size="0.14 0.05 0.02" mass="1.5" rgba="0.35 0.3 0.25 1"/>
+          </body>
+        </body>
+      </body>
+
+      <body name="uarm_l" pos="0 0.17 0.44">
+        <joint name="shoulder_l" class="shoulder" type="hinge" axis="0 -1 0"/>
+        <geom name="uarm_l" type="capsule" fromto="0 0 0  0 0 -0.28" size="0.04" mass="1.5" rgba="0.6 0.5 0.45 1"/>
+        <body name="farm_l" pos="0 0 -0.28">
+          <joint name="elbow_l" class="elbow" type="hinge" axis="0 -1 0"/>
+          <geom name="farm_l" type="capsule" fromto="0 0 0  0 0 -0.25" size="0.035" mass="1.0" rgba="0.6 0.5 0.45 1"/>
+          <geom name="paddle_l" type="box" pos="0 0 -0.27" size="0.06 0.06 0.015" mass="0.5" rgba="0.75 0.65 0.55 1"/>
+        </body>
+      </body>
+
+      <body name="uarm_r" pos="0 -0.17 0.44">
+        <joint name="shoulder_r" class="shoulder" type="hinge" axis="0 -1 0"/>
+        <geom name="uarm_r" type="capsule" fromto="0 0 0  0 0 -0.28" size="0.04" mass="1.5" rgba="0.55 0.45 0.4 1"/>
+        <body name="farm_r" pos="0 0 -0.28">
+          <joint name="elbow_r" class="elbow" type="hinge" axis="0 -1 0"/>
+          <geom name="farm_r" type="capsule" fromto="0 0 0  0 0 -0.25" size="0.035" mass="1.0" rgba="0.55 0.45 0.4 1"/>
+          <geom name="paddle_r" type="box" pos="0 0 -0.27" size="0.06 0.06 0.015" mass="0.5" rgba="0.7 0.6 0.5 1"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <position name="hip_l" class="hip" joint="hip_l"/>
+    <position name="hip_r" class="hip" joint="hip_r"/>
+    <position name="knee_l" class="knee" joint="knee_l"/>
+    <position name="knee_r" class="knee" joint="knee_r"/>
+    <position name="ankle_l" class="ankle" joint="ankle_l"/>
+    <position name="ankle_r" class="ankle" joint="ankle_r"/>
+    <position name="shoulder_l" class="shoulder" joint="shoulder_l"/>
+    <position name="shoulder_r" class="shoulder" joint="shoulder_r"/>
+    <position name="elbow_l" class="elbow" joint="elbow_l"/>
+    <position name="elbow_r" class="elbow" joint="elbow_r"/>
+  </actuator>
+</mujoco>
