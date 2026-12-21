@@ -96,6 +96,10 @@ A preference can favour a direct rise, a roll, a quick return or less
 ground lost. A separate exploration setting controls how often he tries
 another available move.
 
+[Can he look more frantic at the same uphill pace?](docs/expression.md)
+This experiment compares the abruptness of his movements across both
+getting up and pushing.
+
 The [control audit](docs/audit.md) covers early falls, the effect of
 previous rolls on guided movement and the limits of the preview.
 The [selected sequence](docs/replays.md#four-falls-and-recoveries) varies the

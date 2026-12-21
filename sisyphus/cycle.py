@@ -6,14 +6,14 @@ from mujoco.rollout import Rollout
 from .choice import Motion, Preference
 from .handoff import HandoffSearch
 from .humanoid import low
-from .motor_search import TARGET_STEPS, pitch_origin
+from .motor_search import TARGET_STEPS, Sampling, pitch_origin
 from .reversals import MASS, SLOPE, Attempt
 
 
 class RejoinSearch(HandoffSearch):
     """Search from the actual landing, with Classic as the test of a useful rise."""
 
-    def find(self, rng, width=168, horizon=50, *, direct=False):
+    def find(self, rng, width=168, horizon=50, *, direct=False, sampling: Sampling | None = None):
         """For a direct proposal keep track of turns since landing.
 
         Longer, more varied motor impulses let the body build momentum
@@ -21,10 +21,13 @@ class RejoinSearch(HandoffSearch):
         """
         b, d = self.body, self.body.data
         states = np.tile(np.r_[d.time, d.qpos, d.qvel], (width, 1))
-        history = np.empty((width, horizon, b.model.nu))
         n = width // 8
         origin = pitch_origin(d.qpos[2])
         steps, noise = (9, 1.3) if direct else (TARGET_STEPS, 0.95)
+        if sampling is not None:
+            steps, noise = sampling.steps, sampling.noise
+            previous = np.tile(2 * (d.ctrl - b.low) / (b.high - b.low) - 1, (width, 1))
+        history = np.empty((width, horizon, steps if sampling else 1, b.model.nu))
         tilt_cost, gap_cost = (0.25, 0.24) if direct else (0.18, 0.22)
         for t in range(horizon):
             # Include symmetric samples and neighbours of both reference poses.
@@ -32,8 +35,12 @@ class RejoinSearch(HandoffSearch):
             actions[: width // 2, 1::2] = actions[: width // 2, ::2]
             actions[:n] = rng.normal(b.contact_action, 0.12, (n, b.model.nu)).clip(-1, 1)
             actions[n : 2 * n] = rng.normal(b.standing_action, 0.23, (n, b.model.nu)).clip(-1, 1)
-            history[:, t] = actions
-            states = self.advance(states, actions, steps)
+            if sampling is None:
+                history[:, t, 0] = actions
+                states = self.advance(states, actions, steps)
+            else:
+                history[:, t] = sampling.interpolate(previous, actions)
+                states = self.advance_sequence(states, history[:, t])
             h = self.height(states)
             vx, vz, omega = states[:, 17:20].T
             pitch = states[:, 3]
@@ -54,9 +61,11 @@ class RejoinSearch(HandoffSearch):
             if len(ready) and score[ready].max() > 1.0:
                 top = ready[np.argsort(-score[ready])[:30]]
                 for i in self.candidates(states[top]):
-                    plan = history[top[i], : t + 1].repeat(steps, axis=0)
+                    plan = history[top[i], : t + 1].reshape(-1, b.model.nu)
+                    if sampling is None:
+                        plan = plan.repeat(steps, axis=0)
                     if self.verify(plan):
-                        return plan
+                        return plan.copy()
 
             # Different preferences for momentum preserve alternative ways to rise.
             common = (np.minimum(h, 1.5), states[:, 2], vx, vz, omega, score)
@@ -74,6 +83,8 @@ class RejoinSearch(HandoffSearch):
             )
             parents = rng.choice(ranks.argmax(axis=1), size=width)
             states, history = states[parents], history[parents]
+            if sampling is not None:
+                previous = actions[parents]
         return None
 
 

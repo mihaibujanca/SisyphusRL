@@ -5,6 +5,10 @@ milestone. The [README](README.md) links to experiments and replay commands.
 
 ## Aesthetics to revisit
 
+- [ ] Watch the [expression comparison](docs/expression.md) without
+  labels. Does the difference in movement read as restraint or urgency?
+  Check whether it survives a change in recovery strategy.
+
 - [ ] **How long should the climb feel?** The 50 kg stone makes the effort
   convincing, but the climb may feel slow to a viewer. Watch several cycles
   before choosing the final pace. Keep the contrast between a long ascent,
@@ -57,6 +61,9 @@ Local files in `~/Projects/SisyphusRL/videos/`. The videos live outside Git.
 
 | What to watch | File |
 | --- | --- |
+| Same roll and push, two intensities, A/B cut | `23_expression_blind.mp4` |
+| Same contrast with labels and segment times | `23_expression_paired.mp4` |
+| Continuous low and high intensity takes | `23_expression_restrained.mp4`, `23_expression_frantic.mp4` |
 | Direct rise and roll on two matched back landings | `22_roll_vs_direct.mp4` |
 | Four falls with 30% exploration and a preference for direct rises | `22_mixed_50kg.mp4` |
 | Same landing, different recovery searches at 50 kg | `21_matched_recoveries.mp4` |

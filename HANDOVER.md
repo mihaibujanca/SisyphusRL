@@ -31,9 +31,10 @@ comparison and a continuous four-fall run.
 
 On 12 further back landings, seven had both kinds of rise and five
 only had a roll. All returned. The direct rise sometimes sends him
-scrambling downhill. Next compare the movement itself on matched landings.
-Does the scramble fit the serious version? Compare travel, tempo and hand
-contact before treating a direct rise as a proxy for restraint.
+scrambling downhill. The [expression experiment](docs/expression.md) found smoother and sharper
+versions of the same roll and push on four landings. It selects completed
+takes offline. Test whether a viewer can tell them apart, then try choosing
+in advance on fresh landings.
 
 ## Where higher-level work fits
 
