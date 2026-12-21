@@ -19,13 +19,14 @@ from .reversals import MASS, SLOPE
 STATE = mujoco.mjtState.mjSTATE_INTEGRATION
 
 
-def snapshot(cycle):
-    """State at the recovery decision, after the ground has regained grip."""
+def snapshot(cycle, *, kind="landing"):
+    """Capture a recovery decision or a diagnostic timeout."""
     a = cycle.attempt
     b = cycle.body
     state = np.empty(mujoco.mj_stateSize(b.model, STATE))
     mujoco.mj_getState(b.model, b.data, state, STATE)
     return dict(
+        kind=kind,
         state=state,
         rng=json.dumps(cycle.rng.bit_generator.state),
         slope=a.slope,
@@ -40,6 +41,9 @@ def snapshot(cycle):
 
 def restore(cycle, saved):
     """Restore a Classic landing for a paired search, including solver warm start."""
+    # Older SEED-FALL files predate the kind field. Traces are never restorable.
+    if saved.get("kind", "landing") != "landing" or "state" not in saved:
+        raise ValueError("Expected a landing snapshot, not a timeout or render trace")
     a, b = cycle.attempt, cycle.body
     if saved.get("mass", MASS) != b.model.body("ball").mass[0]:
         raise ValueError("Restore the landing with the original boulder mass")
@@ -132,12 +136,13 @@ class Trial(Cycle):
         self.screen = screen
         self.rows = []
 
-    def new_row(self):
+    def new_row(self, *, requested):
         row = dict(
             seed=self.seed,
             mass=self.mass,
             slope=self.attempt.slope,
             fall=len(self.rows) + 1,
+            recovery_requested=int(requested),
             **landing(self.body),
         )
         if self.free:
@@ -160,7 +165,7 @@ class Trial(Cycle):
         return row
 
     def plan_recovery(self):
-        row = self.new_row()
+        row = self.new_row(requested=True)
         fall = row["fall"]
         np.savez_compressed(self.folder / f"{self.seed}-{fall}.npz", **snapshot(self))
         if self.screen:
@@ -205,8 +210,10 @@ class Trial(Cycle):
             if self.metrics is not None:
                 self.metrics.timeout()
             else:
-                self.new_row()["outcome"] = f"timeout_{self.phase}"
-                np.savez_compressed(self.folder / f"{self.seed}-timeout.npz", **snapshot(self))
+                self.new_row(requested=False)["outcome"] = f"timeout_{self.phase}"
+                np.savez_compressed(
+                    self.folder / f"{self.seed}-timeout.npz", **snapshot(self, kind="timeout")
+                )
         np.savez_compressed(
             self.folder / f"{self.seed}.npz",
             frames=frames,

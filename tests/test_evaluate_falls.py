@@ -13,6 +13,7 @@ def test_failed_search_preserves_landing_and_counts_as_failure(tmp_path):
         (row,) = trial.run(1)
         assert row["side"] == "back"
         assert row["outcome"] == "no_plan"
+        assert row["recovery_requested"] == 1
         assert row["push"] == row["upright"] == 0
         with np.load(tmp_path / "100.npz") as trace:
             assert len(trace["frames"]) == round(row["time_s"] / trial.body.dt)
@@ -54,7 +55,15 @@ def test_early_fall_without_recovery_trigger_is_not_a_search_failure(tmp_path):
         assert row["side"] == "back"
         assert row["outcome"] == "timeout_push"
         assert row["search_s"] == "" and row["verified"] == ""
-        assert (tmp_path / "249-timeout.npz").exists()
+        assert row["recovery_requested"] == 0
+        branch = Trial(pool, 1, 249, tmp_path)
+        before = snapshot(branch)["state"]
+        for filename in ("249-timeout.npz", "249.npz"):
+            with np.load(tmp_path / filename) as saved:
+                with pytest.raises(ValueError, match="landing snapshot"):
+                    restore(branch, saved)
+            np.testing.assert_array_equal(snapshot(branch)["state"], before)
+            assert branch.phase == "push"
 
 
 def test_mass_changes_inertia_and_landing_without_changing_policy(tmp_path):
@@ -80,6 +89,7 @@ def test_mass_changes_inertia_and_landing_without_changing_policy(tmp_path):
             np.testing.assert_array_equal(snapshot(heavy)["state"], saved["state"])
         # Old snapshots without a mass field came from the original 38 kg scene.
         original = snapshot(light)
+        del original["kind"]
         del original["mass"]
         restore(light, original)
         with pytest.raises(ValueError, match="mass"):

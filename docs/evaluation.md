@@ -148,8 +148,12 @@ time limit. The `--free` comparison uses the original unrestricted search
 with up to four attempts. Use `--screen --seconds 60` for a cheaper survey
 that stops at the first recovery request or reports a timeout.
 
-Read `falls.csv` with `fall == 1` for a rate per starting pose. Keep later
-falls separate because only successful runs reach them. A `no_plan` stops
+Read `falls.csv` with `fall == 1` for a rate per starting pose. A row is
+an attempt to observe a recovery. A timeout before the decision has
+`recovery_requested == 0`. Keep it in the denominator per start. Filter
+to `recovery_requested == 1` to study actual landings, including failed
+searches. Keep later falls separate because only successful runs reach
+them. A `no_plan` stops
 at the landing before any recovery actions are executed. `screened` counts
 candidate states evaluated for pushing and `verified` counts full previews
 attempted. `upright` requires 0.30 continuous seconds in the standing test
@@ -167,16 +171,16 @@ starting coordinate, Classic clock, hand forces and search RNG state. Use
 [restore](../sisyphus/evaluate_falls.py) with a fresh Classic trial for paired
 experiments.
 
-
-
 ## Reusing a landing
 
 The evaluator writes `config.json`, `falls.csv`, one 50 Hz render trace
 per seed, and one simulator snapshot per decision. Trace rows contain
 time, 16 positions and 16 velocities. Replay `SEED.npz` for video.
-Use `SEED-FALL.npz` to branch from the same landing. A timeout snapshot
-is diagnostic only. Render traces lack solver state. New landing snapshots
-include the search generator state so even a later decision can be repeated.
+Use `SEED-FALL.npz` to branch from the same landing. New snapshots carry a
+`kind` field. Restore rejects timeout snapshots and render traces. Older
+files lack this tag, so check the filename and decision row before loading.
+New landing snapshots include the search generator state so even a later
+decision can be repeated.
 For older snapshots without it the new controller keeps its own search seed.
 
 After running `runs/50_hold` above, this example branches at the first
