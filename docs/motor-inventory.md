@@ -20,7 +20,7 @@ refer to saved weights.
 | Change gait immediately | Replace weights and frequency while keeping time and palm loads | Strong dependence on switch timing and direction. |
 | Keep trying as ground is lost | [Stride gain](expression.md#can-you-still-tell-them-apart-when-the-landing-changes) changes the learned rhythm continuously with downhill speed | Experimental. One high-gain Stoic run lost the stone and timed out. |
 | Regain hand contact | The planner checks future support and combined palm pressure near the stone | No independent approach, place-both-hands or retrieve-a-distant-stone command. |
-| Wait, rest, hold the stone still, or give up | The loop automatically tries again | No tested physical hold or deliberate disengagement. Pausing simulation would also freeze the stone. |
+| Pause during Classic | The [recurrent balance controller](pause.md) can brace against the stone for five seconds at selected points in the stride | Entry timing matters. The original abrupt Classic restart fails. The continuous loop still automatically tries again. |
 
 The old [balance and feedback experiments](recovery.md) are separate.
 The live loop uses [Cycle](../sisyphus/cycle.py), and the terrain controls

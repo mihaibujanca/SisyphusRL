@@ -36,6 +36,10 @@ no cuts or resets. Both start from seed 100.
 The commands print MP4 paths under `runs/replays/`. Planning takes time.
 Playback is at simulation speed. Add `--debug-roll` to mark the stone.
 
+To see him pause with one hand against his head, run `uv run replay.py pause`.
+The [timing experiment](docs/pause.md) shows what changes if he stops a
+fraction of a second later.
+
 To change who or what brings him down, try these shorter takes.
 
 ```sh

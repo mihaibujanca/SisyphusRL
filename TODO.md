@@ -39,6 +39,9 @@ milestone. The [README](README.md) links to experiments and replay commands.
 
 ## Skills and evaluation
 
+- [ ] Resume Classic reliably from the [balance pause](docs/pause.md).
+  Preserve the failed restart from seed 180 as its own replay.
+
 - [x] [Score getting up separately from sustained pushing](docs/evaluation.md#getting-up-and-continuing-at-any-pace).
   At 50 kg, 37 of 61 successful returns initially lost ground.
 - [x] Detect falls below the steep section so he can try again even when
@@ -61,6 +64,10 @@ Local files in `~/Projects/SisyphusRL/videos/`. The videos live outside Git.
 
 | What to watch | File |
 | --- | --- |
+| Same pause 80 ms apart | `27_pause_80ms.mp4` |
+| Four pause times on the original climb | `27_pause_timing.mp4` |
+| Hand on head, then failed Classic restart | `26_pause_50kg.mp4` |
+| Same pause, blended Thigh restart | `26_pause_thigh_50kg.mp4` |
 | Same roll and push, two intensities, A/B cut | `23_expression_blind.mp4` |
 | Same contrast with labels and segment times | `23_expression_paired.mp4` |
 | Continuous low and high intensity takes | `23_expression_restrained.mp4`, `23_expression_frantic.mp4` |
