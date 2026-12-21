@@ -34,9 +34,8 @@ milestone. The [README](README.md) links to experiments and replay commands.
   Combined as the current shared descent.
 - [ ] Revisit the absurd, funny version where the stone keeps knocking him
   down. Keep the thigh push and acrobatic recoveries available for it.
-- [ ] Test deliberate switches between [push styles](docs/pushing.md#choosing-a-style).
-  Later, explore whether one policy can express those distinct characters
-  on request. Classic is the reference for the serious climb.
+- [x] [Compare switching during a climb with choosing before recovery](docs/motor-inventory.md).
+- [ ] Explore whether one policy can express the different gaits on request.
 
 ## Skills and evaluation
 
@@ -52,8 +51,9 @@ milestone. The [README](README.md) links to experiments and replay commands.
   keep contact and avoid a long downhill scramble on new landings.
 - [ ] Learn to recover from varied landings using feedback. Test whether he
   can get back into position, regain hand contact and resume Classic.
-- [ ] Once those transitions work reliably, let a high-level policy choose
-  between the skills based on the state of the climber and stone.
+- [ ] Expose the settled landing as a decision point. Preview and execute
+  the chosen gait together. Report the next landing, elapsed time, retries
+  and failures. Compare with always choosing Braced or always choosing Stoic.
 
 ## Clips worth keeping
 

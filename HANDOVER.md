@@ -6,6 +6,15 @@ search and the eight-second `hold` preview. The earlier selected
 demonstration is preserved in [replays](docs/replays.md) and at
 `milestone-four-recoveries`.
 
+## Where to make the next decision
+
+The [motor inventory](docs/motor-inventory.md) tests all five gaits.
+On 12 matched Heavy landings, choosing Braced before planning led to
+a front landing on the following fall every time. Choosing Stoic led
+to a back landing every time. Both reached another recovery decision.
+The [gait evaluator](sisyphus/evaluate_gaits.py) can schedule these
+choices without changing the reference runs.
+
 ## What works
 
 - **Heavy** uses 50 kg at 9°. All 64 starts got up, including the early

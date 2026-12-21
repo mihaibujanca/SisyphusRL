@@ -9,9 +9,11 @@ from .humanoid import low
 from .reversals import MASS, SLOPE, STEEP_START, Attempt
 
 
-def climb(seed, mass, slope, pull_mass=None):
-    """Optionally match another stone's downslope gravity while retaining inertia."""
+def climb(seed, mass, slope, pull_mass=None, *, gait="classic", switch=None, summit=False):
+    """Run from contact. An optional (time, gait) switch keeps the live clock."""
     attempt = Attempt("combined", seed, mass=mass, slope=slope)
+    if gait != "classic":
+        attempt.actor.select(gait)
     body = attempt.body
     d = body.data
     force = 0.0
@@ -24,12 +26,15 @@ def climb(seed, mass, slope, pull_mass=None):
     down = 0
     peak = 0.0
     end = "timeout"
-    for _ in range(round(60 / body.dt)):
+    switch_tick = round(switch[0] / body.dt) if switch else None
+    for tick in range(round(60 / body.dt)):
+        if tick == switch_tick:
+            attempt.actor.select(switch[1])
         attempt.climb_step()
         peak = max(peak, d.qpos[13] - attempt.start)
         down = down + 1 if low(body) else 0
-        if d.qpos[13] >= STEEP_START:
-            end = "steep"
+        if d.qpos[13] >= (6.0 if summit else STEEP_START):
+            end = "summit" if summit else "steep"
             break
         if down >= round(0.10 / body.dt):
             end = "fall"

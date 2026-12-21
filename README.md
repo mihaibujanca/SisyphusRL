@@ -91,6 +91,9 @@ body that can carry on from one attempt to the next.
    in copies of the scene. It previews eight seconds of pushing before
    accepting a plan. The rise runs without feedback, then Classic takes over.
 
+[What can the next policy actually control?](docs/motor-inventory.md)
+Choosing a gait before he gets up can change how he lands on the next fall.
+
 For a different take, [choose among verified recoveries](docs/evaluation.md#style-and-exploration).
 A preference can favour a direct rise, a roll, a quick return or less
 ground lost. A separate exploration setting controls how often he tries
