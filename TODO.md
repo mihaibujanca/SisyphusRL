@@ -1,0 +1,69 @@
+# SisyphusRL TODO
+
+Keep open questions here. The [handover](HANDOVER.md) describes the four-recovery
+milestone. The [README](README.md) links to experiments and replay commands.
+
+## Aesthetics to revisit
+
+- [ ] **How long should the climb feel?** The 50 kg stone makes the effort
+  convincing, but the climb may feel slow to a viewer. Watch several cycles
+  before choosing the final pace. Keep the contrast between a long ascent,
+  an almost successful finish and a much faster return.
+- [ ] **When does he start fighting back?** Compare the current placid fall
+  with a version where he fights to keep pushing as the stone turns, and
+  one where he struggles on the way down. Does the effort disappear until
+  he starts getting up, or carry through the fall into the next climb?
+- [ ] **How much should the recoveries vary?** Preserve what works at 50 kg.
+  Sometimes he rolls, sometimes he rises slowly under the stone, sometimes
+  he sinks back onto his knees. See how that mix feels over several falls
+  in the serious version.
+- [ ] **What stops them at the bottom?** Revisit how the rough patch catches
+  him and he catches the stone. Keep the shared descent in the spare 2D view.
+
+## Other versions to keep
+
+- [ ] Revisit [the mountain giving way](docs/replays.md#future-idea--the-mountain-gives-way)
+  on a biblical scale. The sinking slab barely registers. Try a fracture
+  racing downhill and changing the silhouette of the whole slope.
+- [ ] Compare [Fatigue and Divine](docs/replays.md#saved-modes) again once the loop
+  works reliably. Keep Normal as the reference, Slip as an alternative and
+  Combined as the current shared descent.
+- [ ] Revisit the absurd, funny version where the stone keeps knocking him
+  down. Keep the thigh push and acrobatic recoveries available for it.
+- [ ] Test deliberate switches between [push styles](docs/pushing.md#choosing-a-style).
+  Later, explore whether one policy can express those distinct characters
+  on request. Classic is the reference for the serious climb.
+
+## Skills and evaluation
+
+- [x] [Score getting up separately from sustained pushing](docs/evaluation.md#getting-up-and-continuing-at-any-pace).
+  At 50 kg, 37 of 61 successful returns initially lost ground.
+- [ ] Detect falls below the steep section so he can try again even when
+  the rollback trigger never fired.
+- [ ] Find a restrained recovery from flat on his back under the stone.
+  Compare it with the unrestricted roll on the same saved landings.
+- [ ] Learn to recover from varied landings using feedback. Test whether he
+  can get back into position, regain hand contact and resume Classic.
+- [ ] Once those transitions work reliably, let a high-level policy choose
+  between the skills based on the state of the climber and stone.
+
+## Clips worth keeping
+
+Local files in `~/Projects/SisyphusRL/videos/`. The videos live outside Git.
+
+| What to watch | File |
+| --- | --- |
+| Four forward falls at 11° with the 38 kg stone | `20_38kg_11deg.mp4` |
+| Comparing 9.5°, 10°, 11° and 12° at 38 kg | `20_38kg_slopes.mp4` |
+| Downhill force comparison at 10° | `20_load_swap.mp4` |
+| Four uncurated 50 kg recoveries with no speed requirement | `18_50kg_four_climbs.mp4` |
+| Two rises from the same back landing | `18_50kg_same_landing.mp4` |
+| A forward landing where the guided recovery works better | `18_50kg_front.mp4` |
+| Pace from the same opening pose | `17_38_vs_50.mp4` |
+| Slow rise under load | `17_50kg_loaded.mp4` |
+| Kneeling recovery and another fall below the steep section | `17_50kg_recovery.mp4` |
+| Three recoveries in one continuous run | `17_50kg_unrestricted.mp4` |
+| Successful push rejected by the time limit | `17_50kg_rejected_plan.mp4` |
+| Four selected recoveries at 38 kg | `15_combined_sequence.mp4` |
+| Absurdity and sympathy | `05_recover_v9_kicks_caption.mp4` |
+| Thigh push | `06_thigh_push.mp4` |

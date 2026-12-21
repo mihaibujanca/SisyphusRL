@@ -5,26 +5,8 @@ from copy import copy, deepcopy
 import mujoco
 import numpy as np
 
-from .train_rise import Search, TARGET_STEPS
-
-
-def upright(body):
-    """High head, torso within 25 degrees of vertical and a foot on the floor."""
-    m, d = body.model, body.data
-    if body.head_height < 0.95 * body.standing_height:
-        return False
-    vertical = np.arctan2(-m.opt.gravity[0], -m.opt.gravity[2])
-    if np.cos(d.qpos[2] - vertical) < np.cos(np.deg2rad(25)):
-        return False
-    floor = m.geom("floor").id
-    feet = (m.geom("foot_l").id, m.geom("foot_r").id)
-    return any(floor in c.geom and (c.geom1 in feet or c.geom2 in feet)
-               for c in d.contact)
-
-
-def low(body):
-    """Include falls arrested on the elbows or knees above a fully flat pose."""
-    return body.head_height < 0.60 * body.standing_height
+from .humanoid import low, upright
+from .train_rise import TARGET_STEPS, Search
 
 
 class Posture:
@@ -93,24 +75,39 @@ class RecoverySearch(Search):
         history = np.empty((width, horizon, b.model.nu))
         for t in range(horizon):
             actions = rng.normal(0, 0.95, (width, b.model.nu)).clip(-1, 1)
-            actions[:width//2, 1::2] = actions[:width//2, ::2]
-            actions[:width//8] = rng.normal(b.standing_action, 0.23, (width//8, b.model.nu)).clip(-1, 1)
+            actions[: width // 2, 1::2] = actions[: width // 2, ::2]
+            actions[: width // 8] = rng.normal(
+                b.standing_action, 0.23, (width // 8, b.model.nu)
+            ).clip(-1, 1)
             history[:, t] = actions
             states = self.advance(states, actions, TARGET_STEPS)
             h = self.height(states)
-            vx, vz, omega = states[:, 1+b.model.nq:4+b.model.nq].T
-            score = np.minimum(h, b.standing_height) - 0.035*vx**2 - 0.01*omega**2
+            vx, vz, omega = states[:, 1 + b.model.nq : 4 + b.model.nq].T
+            score = np.minimum(h, b.standing_height) - 0.035 * vx**2 - 0.01 * omega**2
             high = np.flatnonzero(h >= 0.95 * b.standing_height)
             for i in high[np.argsort(-score[high])[:4]]:
-                plan = history[i, :t+1].repeat(TARGET_STEPS, axis=0)
+                plan = history[i, : t + 1].repeat(TARGET_STEPS, axis=0)
                 expected = self.check(plan=plan)
                 if expected is not None:
                     return plan, expected
 
-            features = np.stack((np.minimum(h, 1.5), states[:, 2], vx, vz, omega, score,
-                                 np.sin(states[:, 3]), np.cos(states[:, 3])))
-            weights = rng.normal([0.3, 0.35, 0, 0.03, 0, 0.2, 0, 0],
-                                 [0.4, 0.4, 0.14, 0.12, 0.08, 0.2, 0.4, 0.3], (width//6, 8))
+            features = np.stack(
+                (
+                    np.minimum(h, 1.5),
+                    states[:, 2],
+                    vx,
+                    vz,
+                    omega,
+                    score,
+                    np.sin(states[:, 3]),
+                    np.cos(states[:, 3]),
+                )
+            )
+            weights = rng.normal(
+                [0.3, 0.35, 0, 0.03, 0, 0.2, 0, 0],
+                [0.4, 0.4, 0.14, 0.12, 0.08, 0.2, 0.4, 0.3],
+                (width // 6, 8),
+            )
             ranks = weights @ features + rng.gumbel(0, 0.035, (len(weights), width))
             parents = rng.choice(ranks.argmax(axis=1), size=width)
             states, history = states[parents], history[parents]
@@ -157,10 +154,10 @@ class RecoveryLoop:
         if self.mode == "planned" and self.elapsed < len(self.expected):
             if np.max(np.abs(obs - self.expected[self.elapsed])) > 0.01:
                 self._select()
-        if self.posture.down and self.mode == "balance" and self.elapsed >= round(0.6/b.dt):
-            if low(b) or self.elapsed >= round(1.5/b.dt):
+        if self.posture.down and self.mode == "balance" and self.elapsed >= round(0.6 / b.dt):
+            if low(b) or self.elapsed >= round(1.5 / b.dt):
                 self._select()
-        if self.mode == "learned" and self.elapsed >= round(6/b.dt):
+        if self.mode == "learned" and self.elapsed >= round(6 / b.dt):
             self._select()
         action = None
         if self.mode == "planned" and self.elapsed < len(self.plan):

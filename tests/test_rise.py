@@ -1,7 +1,6 @@
-import mujoco
-from mujoco.rollout import Rollout
 import numpy as np
 import pytest
+from mujoco.rollout import Rollout
 
 from sisyphus.balance import make_policy
 from sisyphus.evaluate_rise import recover
