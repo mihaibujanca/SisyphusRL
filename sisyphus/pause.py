@@ -26,7 +26,7 @@ class Pause:
         self.body.advance(self.policy.action(self.body.observe()))
 
 
-def run(seed, at, *, film=False):
+def run(seed, at, *, film=False, resume_classic=False):
     """Continue the same Combined scene through Classic, balance and optional restart."""
     a = Attempt("combined", seed, mass=50)
     b, d = a.body, a.body.data
@@ -56,6 +56,16 @@ def run(seed, at, *, film=False):
         stone_range_m="",
         fell="",
     )
+    if resume_classic:
+        row.update(
+            outcome="missed_pause",
+            direct_outcome="",
+            transition="",
+            transition_s="",
+            classic_s="",
+            progress_m="",
+            both="",
+        )
     down = 0
     for _ in range(ticks):
         advance("push")
@@ -95,13 +105,20 @@ def run(seed, at, *, film=False):
         stone_range_m=span,
         fell=fell,
     )
+    a.actor = classic
+    if resume_classic:
+        from .resume import resume
+
+        if fell:
+            row["outcome"] = "fell_during_pause"
+        else:
+            row.update(resume(a, advance))
+    elif film:
+        classic.enter()
+        for _ in range(round(2 / b.dt)):
+            advance("restart")
     if not film:
         return row, None
-
-    a.actor = classic
-    classic.enter()
-    for _ in range(round(2 / b.dt)):
-        advance("restart")
     trace = dict(
         frames=np.stack(frames),
         phase=np.array(phases),
@@ -119,6 +136,9 @@ def main():
     parser.add_argument("folder", type=Path)
     parser.add_argument("--seeds", nargs="+", type=int, default=[180, *range(216, 240)])
     parser.add_argument("--times", nargs="+", type=float, default=[i / 5 for i in range(1, 51)])
+    parser.add_argument(
+        "--resume", action="store_true", help="Try to resume Classic after each pause"
+    )
     args = parser.parse_args()
     if min(args.seeds) < 0 or len(set(args.seeds)) != len(args.seeds):
         parser.error("Choose distinct nonnegative seeds")
@@ -129,7 +149,7 @@ def main():
         writer = None
         for seed in args.seeds:
             for at in args.times:
-                row, _ = run(seed, at)
+                row, _ = run(seed, at, resume_classic=args.resume)
                 if writer is None:
                     writer = csv.DictWriter(out, fieldnames=row)
                     writer.writeheader()

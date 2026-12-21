@@ -39,8 +39,10 @@ milestone. The [README](README.md) links to experiments and replay commands.
 
 ## Skills and evaluation
 
-- [ ] Resume Classic reliably from the [balance pause](docs/pause.md).
-  Preserve the failed restart from seed 180 as its own replay.
+- [x] [Resume Classic](docs/pause.md#resuming-classic) after the original pause.
+  Keep both endings available via `uv run replay.py pause resume`.
+- [ ] Test how to choose a pause during repeated climbs. Track the cost of
+  previewing a restart and timings where neither transition works (5.6 s).
 
 - [x] [Score getting up separately from sustained pushing](docs/evaluation.md#getting-up-and-continuing-at-any-pace).
   At 50 kg, 37 of 61 successful returns initially lost ground.
@@ -64,6 +66,7 @@ Local files in `~/Projects/SisyphusRL/videos/`. The videos live outside Git.
 
 | What to watch | File |
 | --- | --- |
+| Hand on head, then resumes Classic | `28_resume_classic.mp4` |
 | Same pause 80 ms apart | `27_pause_80ms.mp4` |
 | Four pause times on the original climb | `27_pause_timing.mp4` |
 | Hand on head, then failed Classic restart | `26_pause_50kg.mp4` |

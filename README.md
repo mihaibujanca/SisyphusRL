@@ -36,9 +36,11 @@ no cuts or resets. Both start from seed 100.
 The commands print MP4 paths under `runs/replays/`. Planning takes time.
 Playback is at simulation speed. Add `--debug-roll` to mark the stone.
 
-To see him pause with one hand against his head, run `uv run replay.py pause`.
-The [timing experiment](docs/pause.md) shows what changes if he stops a
-fraction of a second later.
+Run `uv run replay.py pause resume` to see two endings to the same pause.
+He stands with one hand against his head for several seconds. In the first
+take he falls when he tries to push again. In the second he gets both hands
+back on the stone and continues uphill. The [timing experiment](docs/pause.md)
+shows how much depends on where in the stride he stops.
 
 To change who or what brings him down, try these shorter takes.
 

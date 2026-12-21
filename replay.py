@@ -165,12 +165,12 @@ def main():
     parser.add_argument(
         "modes",
         nargs="*",
-        choices=(*BASELINES, *MODES, "cycle", "loaded", "sequence", "pause"),
+        choices=(*BASELINES, *MODES, "cycle", "loaded", "sequence", "pause", "resume"),
         help="Use heavy or steep for four uncurated falls. Default: normal fatigue divine",
     )
     parser.add_argument("--fall-trace", type=Path, help="Render an evaluate_falls trial NPZ")
     parser.add_argument("--seconds", type=float, help="Duration of cycle mode (default 44 s)")
-    parser.add_argument("--seed", type=int, help="Vary starting arms for cycle or pause")
+    parser.add_argument("--seed", type=int, help="Vary starting arms for cycle, pause or resume")
     parser.add_argument(
         "--pause-at", type=float, help="Seconds into Classic before pausing (default 4)"
     )
@@ -183,10 +183,12 @@ def main():
         parser.error("Choose either --fall-trace or a replay mode")
     if args.seconds is not None and "cycle" not in args.modes:
         parser.error("--seconds applies to cycle mode only")
-    if args.seed is not None and (args.seed < 0 or not {"cycle", "pause"}.intersection(args.modes)):
-        parser.error("--seed requires cycle or pause and a nonnegative seed")
-    if args.pause_at is not None and "pause" not in args.modes:
-        parser.error("--pause-at requires pause mode")
+    if args.seed is not None and (
+        args.seed < 0 or not {"cycle", "pause", "resume"}.intersection(args.modes)
+    ):
+        parser.error("--seed requires cycle, pause or resume and a nonnegative seed")
+    if args.pause_at is not None and not {"pause", "resume"}.intersection(args.modes):
+        parser.error("--pause-at requires pause or resume mode")
     if args.seconds is not None and (not np.isfinite(args.seconds) or args.seconds < 0.04):
         parser.error("Choose at least one frame (0.04 s)")
     if not shutil.which("ffmpeg"):
@@ -202,16 +204,18 @@ def main():
         return
     for mode in dict.fromkeys(args.modes or DEFAULTS):
         path = folder / f"{mode}.mp4"
-        if mode == "pause":
+        if mode in ("pause", "resume"):
             seed = 180 if args.seed is None else args.seed
             at = 4.0 if args.pause_at is None else args.pause_at
             try:
-                result, trace = run_pause(seed, at, film=True)
+                result, trace = run_pause(seed, at, film=True, resume_classic=mode == "resume")
             except ValueError as exc:
                 parser.error(str(exc))
             if trace is None:
                 parser.error(f"Cannot pause at {at:g} s on seed {seed} ({result['status']})")
-            source = folder / "pause.npz"
+            if mode == "resume":
+                print(result, flush=True)
+            source = folder / f"{mode}.npz"
             np.savez_compressed(source, **trace)
             render_trace(source, path, debug_roll=args.debug_roll)
             print(path.resolve(), flush=True)
