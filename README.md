@@ -91,7 +91,11 @@ body that can carry on from one attempt to the next.
    in copies of the scene. It previews eight seconds of pushing before
    accepting a plan. The rise runs without feedback, then Classic takes over.
 
-Try [different recoveries from the same landing](docs/evaluation.md#movement-diversity).
+For a different take, [choose among verified recoveries](docs/evaluation.md#style-and-exploration).
+A preference can favour a direct rise, a roll, a quick return or less
+ground lost. A separate exploration setting controls how often he tries
+another available move.
+
 The [control audit](docs/audit.md) covers early falls, the effect of
 previous rolls on guided movement and the limits of the preview.
 The [selected sequence](docs/replays.md#four-falls-and-recoveries) varies the

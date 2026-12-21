@@ -5,12 +5,8 @@ import numpy as np
 
 from .cycle import simulate
 from .handoff import HandoffSearch
+from .motor_search import pitch_origin
 from .push import POLICIES
-
-
-def pitch_origin(pitch):
-    """Remove only complete turns accumulated before this landing."""
-    return np.rint(pitch / (2 * np.pi)) * (2 * np.pi)
 
 
 class LoadedRise(HandoffSearch):

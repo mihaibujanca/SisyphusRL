@@ -3,40 +3,50 @@
 import numpy as np
 from mujoco.rollout import Rollout
 
+from .choice import Motion, Preference
 from .handoff import HandoffSearch
 from .humanoid import low
-from .motor_search import TARGET_STEPS
+from .motor_search import TARGET_STEPS, pitch_origin
 from .reversals import MASS, SLOPE, Attempt
 
 
 class RejoinSearch(HandoffSearch):
     """Search from the actual landing, with Classic as the test of a useful rise."""
 
-    def find(self, rng, width=168, horizon=50):
+    def find(self, rng, width=168, horizon=50, *, direct=False):
+        """For a direct proposal keep track of turns since landing.
+
+        Longer, more varied motor impulses let the body build momentum
+        without making a complete rotation the shortest route to standing.
+        """
         b, d = self.body, self.body.data
         states = np.tile(np.r_[d.time, d.qpos, d.qvel], (width, 1))
         history = np.empty((width, horizon, b.model.nu))
         n = width // 8
+        origin = pitch_origin(d.qpos[2])
+        steps, noise = (9, 1.3) if direct else (TARGET_STEPS, 0.95)
+        tilt_cost, gap_cost = (0.25, 0.24) if direct else (0.18, 0.22)
         for t in range(horizon):
             # Include symmetric samples and neighbours of both reference poses.
-            actions = rng.normal(0, 0.95, (width, b.model.nu)).clip(-1, 1)
+            actions = rng.normal(0, noise, (width, b.model.nu)).clip(-1, 1)
             actions[: width // 2, 1::2] = actions[: width // 2, ::2]
             actions[:n] = rng.normal(b.contact_action, 0.12, (n, b.model.nu)).clip(-1, 1)
             actions[n : 2 * n] = rng.normal(b.standing_action, 0.23, (n, b.model.nu)).clip(-1, 1)
             history[:, t] = actions
-            states = self.advance(states, actions, TARGET_STEPS)
+            states = self.advance(states, actions, steps)
             h = self.height(states)
             vx, vz, omega = states[:, 17:20].T
             pitch = states[:, 3]
-            tilt = np.abs(np.arctan2(np.sin(pitch), np.cos(pitch)) - 0.2)
+            angle = pitch - origin if direct else np.arctan2(np.sin(pitch), np.cos(pitch))
+            tilt = np.abs(angle - 0.2)
             distance = np.abs(states[:, 14] - states[:, 1] - 1.28)
             score = (
                 np.minimum(h, 1.46)
-                - 0.18 * tilt
+                - tilt_cost * tilt
                 - 0.04 * vx**2
                 - 0.05 * vz**2
                 - 0.012 * omega**2
-                - 0.22 * distance
+                - gap_cost * distance
             )
             ready = np.flatnonzero(
                 (h > 1.28) & (tilt < 0.55) & (distance < 0.34) & (abs(omega) < 4)
@@ -44,30 +54,24 @@ class RejoinSearch(HandoffSearch):
             if len(ready) and score[ready].max() > 1.0:
                 top = ready[np.argsort(-score[ready])[:30]]
                 for i in self.candidates(states[top]):
-                    plan = history[top[i], : t + 1].repeat(TARGET_STEPS, axis=0)
+                    plan = history[top[i], : t + 1].repeat(steps, axis=0)
                     if self.verify(plan):
                         return plan
 
             # Different preferences for momentum preserve alternative ways to rise.
-            features = np.stack(
-                (
-                    np.minimum(h, 1.5),
-                    states[:, 2],
-                    vx,
-                    vz,
-                    omega,
-                    score,
-                    np.sin(pitch),
-                    np.cos(pitch),
-                    distance,
-                )
+            common = (np.minimum(h, 1.5), states[:, 2], vx, vz, omega, score)
+            if direct:
+                features = np.stack((*common, angle, distance))
+                mean = [0.42, 0.15, 0, 0, 0.03, 0.45, 0.25, -0.06]
+                spread = [0.36, 0.3, 0.14, 0.12, 0.08, 0.28, 0.25, 0.19]
+            else:
+                features = np.stack((*common, np.sin(pitch), np.cos(pitch), distance))
+                mean = [0.3, 0.35, 0, 0, 0, 0.4, 0, 0, -0.05]
+                spread = [0.4, 0.4, 0.14, 0.12, 0.08, 0.35, 0.4, 0.3, 0.12]
+            weights = rng.normal(mean, spread, (width // 5, len(mean)))
+            ranks = weights @ features + rng.gumbel(
+                0, 0.045 if direct else 0.04, (len(weights), width)
             )
-            weights = rng.normal(
-                [0.3, 0.35, 0, 0, 0, 0.4, 0, 0, -0.05],
-                [0.4, 0.4, 0.14, 0.12, 0.08, 0.35, 0.4, 0.3, 0.12],
-                (width // 5, 9),
-            )
-            ranks = weights @ features + rng.gumbel(0, 0.04, (len(weights), width))
             parents = rng.choice(ranks.argmax(axis=1), size=width)
             states, history = states[parents], history[parents]
         return None
@@ -87,12 +91,20 @@ class Cycle:
         mass=MASS,
         slope=SLOPE,
         handoff="original",
+        preference: Preference | None = None,
     ):
+        if preference is not None and not issubclass(search_type, RejoinSearch):
+            raise ValueError("Recovery preferences require RejoinSearch")
         self.attempt = Attempt("combined", seed, mass=mass, slope=slope)
         self.body = self.attempt.body
         self.grip = self.body.model.geom_friction[:, 0].copy()
         self.search = search_type(self.body, pool, threads, handoff=handoff)
         self.rng = np.random.default_rng(search_seed)
+        self.preference = preference
+        if preference is not None:
+            self.choice_rng = np.random.default_rng([preference.seed, seed or 0])
+        self.options = []
+        self.preferred = self.selected = None
         self.phase = "push"
         self.trigger = None
         self.quiet = 0
@@ -118,8 +130,23 @@ class Cycle:
         for _ in range(4):
             plan = self.search.find(self.rng)
             if plan is not None:
-                return plan
-        return None
+                break
+        if self.preference is None:
+            return plan
+
+        # The usual proposal is always eligible. A different search bias may
+        # discover another route. Judge each plan by what its body actually did.
+        proposals = [plan] if plan is not None else []
+        for _ in range(self.preference.attempts):
+            alternative = self.search.find(self.rng, width=256, horizon=35, direct=True)
+            if alternative is not None:
+                proposals.append(alternative)
+        self.options = [Motion.measure(self.search, p) for p in proposals]
+        self.preferred = self.selected = None
+        if not proposals:
+            return None
+        self.preferred, self.selected = self.preference.choose(self.options, self.choice_rng)
+        return proposals[self.selected]
 
     def step(self):
         a, d = self.attempt, self.body.data

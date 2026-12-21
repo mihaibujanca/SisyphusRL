@@ -23,6 +23,71 @@ decision. A failed search still ends the trial.
 
 ## Movement diversity
 
+### Style and exploration
+
+Use `--prefer` in place of `--free` to choose among verified plans. The
+original unrestricted search runs first. By default three extra searches
+try longer, more varied motor impulses and judge pitch relative to the
+landing. This lets a sit-up and a backward roll compete, with no prescribed
+sequence. All candidates must pass the same handoff test. The original
+`--free` runs still take the first passing plan.
+
+| Flag | What changes |
+| --- | --- |
+| `--prefer direct` | Favour a rise that keeps the torso from going upside down. |
+| `--prefer roll` | Favour a rise that turns through the inverted position. |
+| `--prefer quick` | Minimize time until Classic takes over. |
+| `--prefer compact` | Minimize the maximum downhill displacement of the pelvis during the rise. |
+| `--explore 0.3` | With probability 0.3 pick a different verified plan uniformly, if one exists. Default 0. |
+| `--attempts 3` | Spend three extra searches per landing. More attempts cost wall time. |
+| `--search-seed 0` | Change the motor proposals. |
+| `--choice-seed 0` | Change the random selection among those proposals. |
+
+Direct and roll break ties by least retreat, then shortest rise. The
+[selector](../sisyphus/choice.py) measures motion in a private replay.
+A roll crosses ±π in torso pitch after subtracting previous turns. A direct
+rise can still involve a jump or several downhill steps. A single option
+wins regardless of preference. With no passing option the trial records
+`no_plan`. Exploration changes which plan runs, so it may select another
+plan of the same kind. The controller does no online learning.
+
+```sh
+# Same first landing and proposals, different selection
+for e in 0 1; do
+    uv run --locked python -m sisyphus.evaluate_falls "runs/choice_$e" --mass 50 --seeds 100 101 --handoff hold --falls 1 --prefer direct --explore "$e"
+done
+
+# One continuous take with four decisions
+uv run --locked python -m sisyphus.evaluate_falls runs/mixed --mass 50 --seeds 100 --handoff hold --falls 4 --prefer direct --explore 0.3
+uv run replay.py --fall-trace runs/mixed/100.npz
+
+# Separate first falls on new starts
+uv run --locked python -m sisyphus.evaluate_falls runs/direct12 --mass 50 --start 164 --count 12 --handoff hold --falls 1 --prefer direct
+```
+
+At 50 kg and 9°, starts 100 and 101 each produced one direct candidate
+and one roll. Both options on both starts returned to the upper hill.
+On the continuous take the first choice was direct. The second explored
+a roll. On the last two only a roll passed. All four returned.
+
+On seeds 164–175, seven of twelve back landings offered a direct rise.
+The other five used rolls. All twelve returned. Median search time was
+about 8 seconds on the development machine with five workers. These are
+small samples. In development, some direct rises on seeds 103 and 107
+passed the eight-second preview but later fell.
+
+In `falls.csv`, `options` lists the verified motions as JSON.
+`preferred` and `selected` are zero-based indices. `explored` records
+whether the choice changed. `motion` and `retreat_m` describe the selected
+rise. Keep the start and search seed fixed for a paired comparison.
+Later landings depend on the earlier choices. To compare a later decision,
+[restore its snapshot](#reusing-a-landing) with a fresh Cycle and pass
+`preference=Preference("direct", explore=0.3)` from `sisyphus.choice`.
+The choice RNG state is restored when the choice seed matches. An explicit
+new choice seed starts a fresh stream.
+
+### Individual proposals and guides
+
 Hold the starting arms (`--seeds`), mass, slope, controller and handoff
 fixed. Change the unrestricted planner's random seed or request exactly
 one guide. An unavailable guide gives `no_plan`. Other guide columns stay

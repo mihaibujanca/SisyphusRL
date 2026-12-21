@@ -21,27 +21,25 @@ demonstration is preserved in [replays](docs/replays.md) and at
 
 ## Movement diversity
 
-The [audit fixes](docs/audit.md) preserve both four-fall runs. Test
-[matched landings](docs/evaluation.md#movement-diversity) with
-`--free --search-seed N` or `--guide NAME`. The two options vary recovery
-without changing the fall. The search seed defaults to zero.
+The [original searches](docs/evaluation.md#individual-proposals-and-guides)
+found twelve rolls on the same back landing. With the optional
+[style selector](docs/evaluation.md#style-and-exploration), a second search
+can find a rise without a roll. The body, hill, Classic and support test
+stay fixed. Use `--prefer direct --explore 0.3 --handoff hold` for the
+mixed take. The [clips](TODO.md#clips-worth-keeping) include the paired
+comparison and a continuous four-fall run.
 
-On the first back landing from seed 100, twelve searches found twelve
-backward rolls. On the front landing from seed 138, Quick and Brace both
-worked. Brace spent an extra second getting up and reached the upper
-hill sooner. See [the clips](TODO.md#clips-worth-keeping).
-
-Next, look for a second way out from under the stone on back landings.
-Keep the roll available. Compare strategies on the same saved landing
-and reserve new starts for testing. For later decisions, use
-[restore](docs/evaluation.md#reusing-a-landing). It also restores the
-planner RNG, so change it after restoring if varying proposals.
+On 12 further back landings, seven had both kinds of rise and five
+only had a roll. All returned. The direct rise sometimes sends him
+scrambling downhill. Next compare the movement itself on matched landings.
+Does the scramble fit the serious version? Compare travel, tempo and hand
+contact before treating a direct rise as a proxy for restraint.
 
 ## Where higher-level work fits
 
 [Cycle.step](sisyphus/cycle.py) currently switches between pushing, sliding,
-catching and rising. A future controller can start by choosing a recovery
-from the current body and stone state. Keep Classic and the simulator
+catching and rising. A future controller could rank the verified options in place of
+[Preference.choose](sisyphus/choice.py) using the body and stone state. Keep Classic and the simulator
 fixed for that comparison. Account for planning cost and the current
 open-loop execution of the rise when evaluating a learned alternative.
-See [TODO.md](TODO.md) for the early-fall issue and aesthetic questions.
+See [TODO.md](TODO.md) for the remaining aesthetic questions.

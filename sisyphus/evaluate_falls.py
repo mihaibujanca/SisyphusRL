@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
 
@@ -11,6 +12,7 @@ import numpy as np
 from mujoco.rollout import Rollout
 
 from .assess_rise import RecoveryMetrics, measures
+from .choice import STYLES, Preference
 from .cycle import Cycle, RejoinSearch
 from .handoff import PREVIEW_SECONDS
 from .loaded import LoadedRise
@@ -25,7 +27,7 @@ def snapshot(cycle, *, kind="landing"):
     b = cycle.body
     state = np.empty(mujoco.mj_stateSize(b.model, STATE))
     mujoco.mj_getState(b.model, b.data, state, STATE)
-    return dict(
+    saved = dict(
         kind=kind,
         trigger=cycle.trigger or "",
         state=state,
@@ -38,6 +40,12 @@ def snapshot(cycle, *, kind="landing"):
         steps=a.actor.steps,
         forces=a.actor.forces.copy(),
     )
+    if cycle.preference is not None:
+        saved.update(
+            choice_seed=cycle.preference.seed,
+            choice_rng=json.dumps(cycle.choice_rng.bit_generator.state),
+        )
+    return saved
 
 
 def restore(cycle, saved):
@@ -58,6 +66,8 @@ def restore(cycle, saved):
     a.actor.forces[:] = saved["forces"]
     if "rng" in saved:
         cycle.rng.bit_generator.state = json.loads(str(saved["rng"]))
+    if cycle.preference is not None and saved.get("choice_seed") == cycle.preference.seed:
+        cycle.choice_rng.bit_generator.state = json.loads(str(saved["choice_rng"]))
     # The next step must start planning immediately, before any new physics.
     cycle.trigger = str(saved.get("trigger", "rollback")) or None
     cycle.phase, cycle.quiet = "landed", 0
@@ -127,7 +137,10 @@ class Trial(Cycle):
         handoff="original",
         search_seed=0,
         guide=None,
+        preference=None,
     ):
+        if preference is not None and (not free or screen):
+            raise ValueError("Preferences need unrestricted search")
         if guide is not None and (free or screen or guide not in MeasuredSearch.names):
             raise ValueError("Choose one guided recovery, unrestricted search or screening")
         self.guide = guide
@@ -141,6 +154,7 @@ class Trial(Cycle):
             mass=mass,
             slope=slope,
             handoff=handoff,
+            preference=preference,
             search_type=RejoinSearch if free else MeasuredSearch,
         )
         self.handoff = handoff
@@ -174,6 +188,8 @@ class Trial(Cycle):
             palm_fraction="",
             outcome="incomplete",
         )
+        if self.preference is not None:
+            row.update(options="", preferred="", selected="", motion="", retreat_m="", explored="")
         if self.handoff != "original":
             row.update(handoff=self.handoff, **measures())
         self.rows.append(row)
@@ -189,6 +205,17 @@ class Trial(Cycle):
         start = perf_counter()
         if self.free:
             plans = {"free": super().plan_recovery()}
+            if self.preference is not None:
+                row["options"] = json.dumps([asdict(m) for m in self.options])
+                if self.selected is not None:
+                    motion = self.options[self.selected]
+                    row.update(
+                        preferred=self.preferred,
+                        selected=self.selected,
+                        motion=motion.kind,
+                        retreat_m=round(motion.retreat_m, 3),
+                        explored=int(self.selected != self.preferred),
+                    )
         else:
             plans = self.search.try_guides(self.guide)
             row.update(screened=self.search.screened, verified=self.search.verified)
@@ -257,9 +284,12 @@ def run_batch(
     handoff="original",
     search_seed=0,
     guide=None,
+    preference=None,
 ):
     """Run independent starts in a fresh directory, flushing results after each one."""
     seeds = list(seeds)
+    if isinstance(preference, dict):  # Re-running a saved config.json
+        preference = Preference(**preference)
     options = dict(
         free=free,
         screen=screen,
@@ -270,6 +300,9 @@ def run_batch(
         guide=guide,
     )
     config = dict(seeds=seeds, falls=falls, seconds=seconds, threads=threads, **options)
+    if preference is not None:
+        config["preference"] = asdict(preference)
+        options["preference"] = preference
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=False)
     (folder / "config.json").write_text(json.dumps(config, indent=2) + "\n")
@@ -317,9 +350,30 @@ def main():
     modes.add_argument("--screen", action="store_true", help="Stop at the first recovery request")
     modes.add_argument("--free", action="store_true", help="Allow the original acrobatic planner")
     modes.add_argument("--guide", choices=MeasuredSearch.names, help="Try only this recovery guide")
+    modes.add_argument("--prefer", choices=STYLES, help="Rank verified rises by movement style")
+    parser.add_argument(
+        "--explore", type=float, help="Probability of choosing another verified plan"
+    )
+    parser.add_argument(
+        "--choice-seed", type=int, help="Vary selection while keeping proposals fixed"
+    )
+    parser.add_argument(
+        "--attempts", type=int, help="Extra direct searches with --prefer (default 3)"
+    )
     args = parser.parse_args()
+    settings = dict(explore=args.explore, seed=args.choice_seed, attempts=args.attempts)
+    settings = {key: value for key, value in settings.items() if value is not None}
+    if settings and not args.prefer:
+        parser.error("--explore, --choice-seed and --attempts require --prefer")
+    preference = None
+    if args.prefer:
+        try:
+            preference = Preference(args.prefer, **settings)
+        except ValueError as exc:
+            parser.error(str(exc))
+        args.free = True
     if args.search_seed < 0 or (args.search_seed and not args.free):
-        parser.error("Use a non-negative --search-seed with --free")
+        parser.error("Use a non-negative --search-seed with --free or --prefer")
     seeds = args.seeds if args.seeds else range(args.start, args.start + args.count)
     if not seeds or min(seeds) < 0 or len(set(seeds)) != len(seeds):
         parser.error("Choose at least one distinct non-negative seed")
@@ -342,6 +396,7 @@ def main():
         handoff=args.handoff,
         search_seed=args.search_seed,
         guide=args.guide,
+        preference=preference,
         free=args.free,
         screen=args.screen,
     )

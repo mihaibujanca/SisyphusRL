@@ -7,6 +7,11 @@ import numpy as np
 TARGET_STEPS = 7
 
 
+def pitch_origin(pitch):
+    """Remove only complete turns accumulated before this landing."""
+    return np.rint(pitch / (2 * np.pi)) * (2 * np.pi)
+
+
 class MotorSearch:
     """Branch from simulated states. No forces or changes to the body."""
 

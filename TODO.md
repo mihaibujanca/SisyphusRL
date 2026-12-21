@@ -42,8 +42,10 @@ milestone. The [README](README.md) links to experiments and replay commands.
   the rollback trigger never fired.
 - [x] Make [guided recovery](docs/audit.md) independent of turns completed
   before the landing. Retest the same front pose with pitch shifted by ±2π.
-- [ ] Find a restrained recovery from flat on his back under the stone.
-  Compare it with the unrestricted roll on the same saved landings.
+- [x] Find a [second way up from his back](docs/evaluation.md#style-and-exploration)
+  and compare it with a roll from the same landing.
+- [ ] Make a restrained rise more widely available. Check how often he can
+  keep contact and avoid a long downhill scramble on new landings.
 - [ ] Learn to recover from varied landings using feedback. Test whether he
   can get back into position, regain hand contact and resume Classic.
 - [ ] Once those transitions work reliably, let a high-level policy choose
@@ -55,6 +57,8 @@ Local files in `~/Projects/SisyphusRL/videos/`. The videos live outside Git.
 
 | What to watch | File |
 | --- | --- |
+| Direct rise and roll on two matched back landings | `22_roll_vs_direct.mp4` |
+| Four falls with 30% exploration and a preference for direct rises | `22_mixed_50kg.mp4` |
 | Same landing, different recovery searches at 50 kg | `21_matched_recoveries.mp4` |
 | Seed 118 falls early, recovers and climbs | `21_early_fall.mp4` |
 | Four forward falls at 11° with the 38 kg stone | `20_38kg_11deg.mp4` |
