@@ -27,6 +27,7 @@ def snapshot(cycle, *, kind="landing"):
     mujoco.mj_getState(b.model, b.data, state, STATE)
     return dict(
         kind=kind,
+        trigger=cycle.trigger or "",
         state=state,
         rng=json.dumps(cycle.rng.bit_generator.state),
         slope=a.slope,
@@ -58,7 +59,8 @@ def restore(cycle, saved):
     if "rng" in saved:
         cycle.rng.bit_generator.state = json.loads(str(saved["rng"]))
     # The next step must start planning immediately, before any new physics.
-    cycle.phase, cycle.quiet = "catch", cycle.settle_steps - 1
+    cycle.trigger = str(saved.get("trigger", "rollback")) or None
+    cycle.phase, cycle.quiet = "landed", 0
 
 
 def landing(body):
@@ -92,13 +94,17 @@ class MeasuredSearch(LoadedRise):
         self.verified += 1
         return super().verify(plan)
 
-    def try_guides(self):
-        # Same four proposals on every landing. Search in private copies and
-        # run the first passing plan, even when a later guide also succeeds.
+    names = ("loaded", *(v[0] for v in LoadedRise.variations))
+
+    def try_guides(self, only=None):
+        # Keep the original order. A requested guide gets no fallback.
         self.screened = self.verified = 0
-        plans = {"loaded": self.find(np.random.default_rng(5))}
+        plans = {}
+        if only in (None, "loaded"):
+            plans["loaded"] = self.find(np.random.default_rng(5))
         for name, steps, seed, noise in self.variations:
-            plans[name] = self.from_example(name, steps, seed, noise)
+            if only in (None, name):
+                plans[name] = self.from_example(name, steps, seed, noise)
         return plans
 
 
@@ -119,11 +125,19 @@ class Trial(Cycle):
         mass=MASS,
         slope=SLOPE,
         handoff="original",
+        search_seed=0,
+        guide=None,
     ):
+        if guide is not None and (free or screen or guide not in MeasuredSearch.names):
+            raise ValueError("Choose one guided recovery, unrestricted search or screening")
+        self.guide = guide
+        if search_seed and not free:
+            raise ValueError("Only unrestricted search uses a search seed")
         super().__init__(
             pool,
             threads,
             seed,
+            search_seed=search_seed,
             mass=mass,
             slope=slope,
             handoff=handoff,
@@ -143,6 +157,7 @@ class Trial(Cycle):
             slope=self.attempt.slope,
             fall=len(self.rows) + 1,
             recovery_requested=int(requested),
+            trigger=self.trigger or "",
             **landing(self.body),
         )
         if self.free:
@@ -175,7 +190,7 @@ class Trial(Cycle):
         if self.free:
             plans = {"free": super().plan_recovery()}
         else:
-            plans = self.search.try_guides()
+            plans = self.search.try_guides(self.guide)
             row.update(screened=self.search.screened, verified=self.search.verified)
         row["search_s"] = round(perf_counter() - start, 3)
         row.update({name: int(plan is not None) for name, plan in plans.items()})
@@ -204,7 +219,7 @@ class Trial(Cycle):
             ):
                 outcome = self.metrics.row["outcome"]
                 self.metrics = None
-                if outcome not in ("steep", "push") or len(self.rows) >= limit:
+                if outcome not in ("steep", "push", "fell") or len(self.rows) >= limit:
                     break
         else:
             if self.metrics is not None:
@@ -240,10 +255,20 @@ def run_batch(
     mass=MASS,
     slope=SLOPE,
     handoff="original",
+    search_seed=0,
+    guide=None,
 ):
     """Run independent starts in a fresh directory, flushing results after each one."""
     seeds = list(seeds)
-    options = dict(free=free, screen=screen, mass=mass, slope=slope, handoff=handoff)
+    options = dict(
+        free=free,
+        screen=screen,
+        mass=mass,
+        slope=slope,
+        handoff=handoff,
+        search_seed=search_seed,
+        guide=guide,
+    )
     config = dict(seeds=seeds, falls=falls, seconds=seconds, threads=threads, **options)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=False)
@@ -273,6 +298,12 @@ def main():
     parser.add_argument(
         "--seeds", type=int, nargs="+", help="Explicit start seeds overriding the range"
     )
+    parser.add_argument(
+        "--search-seed",
+        type=int,
+        default=0,
+        help="Vary unrestricted recovery proposals independently of the starting pose",
+    )
     parser.add_argument("--falls", type=int, default=4)
     parser.add_argument(
         "--handoff",
@@ -285,7 +316,10 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--screen", action="store_true", help="Stop at the first recovery request")
     modes.add_argument("--free", action="store_true", help="Allow the original acrobatic planner")
+    modes.add_argument("--guide", choices=MeasuredSearch.names, help="Try only this recovery guide")
     args = parser.parse_args()
+    if args.search_seed < 0 or (args.search_seed and not args.free):
+        parser.error("Use a non-negative --search-seed with --free")
     seeds = args.seeds if args.seeds else range(args.start, args.start + args.count)
     if not seeds or min(seeds) < 0 or len(set(seeds)) != len(seeds):
         parser.error("Choose at least one distinct non-negative seed")
@@ -306,6 +340,8 @@ def main():
         mass=args.mass,
         slope=args.slope,
         handoff=args.handoff,
+        search_seed=args.search_seed,
+        guide=args.guide,
         free=args.free,
         screen=args.screen,
     )

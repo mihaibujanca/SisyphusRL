@@ -8,6 +8,11 @@ from .handoff import HandoffSearch
 from .push import POLICIES
 
 
+def pitch_origin(pitch):
+    """Remove only complete turns accumulated before this landing."""
+    return np.rint(pitch / (2 * np.pi)) * (2 * np.pi)
+
+
 class LoadedRise(HandoffSearch):
     """Use a successful rise to propose slower actions from the live landing."""
 
@@ -32,6 +37,10 @@ class LoadedRise(HandoffSearch):
                 self.preview.advance(action)
             guide.append(self.preview.data.qpos[:13].copy())
 
+        # Recorded examples already start in the first turn. Put the live
+        # guide in that same frame without wrapping the motion during a rise.
+        guide = np.asarray(guide)
+        guide[:, 2] -= pitch_origin(d.qpos[2])
         return self.refine(
             rng,
             blocks[:, -1],
@@ -49,6 +58,7 @@ class LoadedRise(HandoffSearch):
         """Adapt motor targets to the current landing, using guide poses as soft goals."""
         b, d = self.body, self.body.data
         states = np.tile(np.r_[d.time, d.qpos, d.qvel], (width, 1))
+        origin = pitch_origin(d.qpos[2])
         history = np.empty((width, len(anchors), steps, b.model.nu))
         previous = np.tile(2 * (d.ctrl - b.low) / (b.high - b.low) - 1, (width, 1))
         ramp = np.linspace(1 / steps, 1, steps)[None, :, None]
@@ -66,7 +76,7 @@ class LoadedRise(HandoffSearch):
             states = path[:, -1].copy()
             h = self.height(states)
             vx, vz, omega = states[:, 17:20].T
-            pitch = states[:, 3]
+            pitch = states[:, 3] - origin
             gap = abs(states[:, 14] - states[:, 1] - 1.32)
 
             # Cap each physics sample so a hard slap earns little credit.
@@ -78,6 +88,7 @@ class LoadedRise(HandoffSearch):
                 + 0.014 * joint_speed_sq
             )
             error = states[:, 1:14] - guide[t]
+            error[:, 2] = pitch - guide[t][2]
             deviation = (
                 4 * error[:, 1] ** 2
                 + 1.6 * error[:, 2] ** 2

@@ -4,6 +4,7 @@ import numpy as np
 from mujoco.rollout import Rollout
 
 from .handoff import HandoffSearch
+from .humanoid import low
 from .motor_search import TARGET_STEPS
 from .reversals import MASS, SLOPE, Attempt
 
@@ -93,6 +94,7 @@ class Cycle:
         self.search = search_type(self.body, pool, threads, handoff=handoff)
         self.rng = np.random.default_rng(search_seed)
         self.phase = "push"
+        self.trigger = None
         self.quiet = 0
         self.settle_steps = round(0.18 / self.body.dt)
 
@@ -104,16 +106,13 @@ class Cycle:
         depth = np.clip((0.4 - d.qpos[0]) / 0.9, 0, 1)
         friction[surfaces] = np.maximum(friction[surfaces], 0.18 + 1.32 * depth**2)
         slow = d.qpos[13] < 1.9 and d.qvel[13] > -0.3 and abs(d.qvel[0]) < 0.45
-        self.quiet = self.quiet + 1 if slow else 0
-        if self.quiet < self.settle_steps:
-            return
-        friction[:] = self.grip
-        self.quiet = 0
-        self.plan = self.plan_recovery()
-        if self.plan is None:
-            raise RuntimeError(f"No verified recovery from landing at {d.time:.2f} s")
-        self.index = 0
-        self.phase = "rise"
+        if self.settled(slow):
+            friction[:] = self.grip
+            self.phase = "landed"
+
+    def settled(self, condition):
+        self.quiet = self.quiet + 1 if condition else 0
+        return self.quiet >= self.settle_steps
 
     def plan_recovery(self):
         for _ in range(4):
@@ -124,18 +123,32 @@ class Cycle:
 
     def step(self):
         a, d = self.attempt, self.body.data
-        if self.phase == "push" and a.rolled_back:
-            self.phase = "slide"
+        if self.phase == "push":
+            if a.rolled_back:
+                self.phase, self.trigger = "slide", "rollback"
+                self.quiet = 0
+            elif self.settled(low(self.body) and abs(d.qvel[0]) < 0.45 and abs(d.qvel[13]) < 0.3):
+                # A fall can settle anywhere, even before the hill takes away grip.
+                self.phase, self.trigger = "landed", "fall"
         if self.phase == "slide" and d.qpos[0] < 0.4:
             self.phase = "catch"
         if self.phase == "catch":
             self.catch()
+        if self.phase == "landed":
+            # A restored decision enters here without another physics tick.
+            self.quiet = 0
+            self.plan = self.plan_recovery()
+            if self.plan is None:
+                raise RuntimeError(f"No verified recovery from landing at {d.time:.2f} s")
+            self.index = 0
+            self.phase = "rise"
 
         if self.phase == "rise":
             self.body.advance(self.plan[self.index])
             self.index += 1
             if self.index == len(self.plan):
                 a.actor.enter()
+                self.trigger = None
                 a.peak = 0.0
                 self.phase = "push"
         elif self.phase == "push":

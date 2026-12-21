@@ -8,30 +8,29 @@ their published scores were outside this pass.
 
 ## 1. A fall can leave the push controller running indefinitely
 
-**Open.** At 50 kg and 9°, seed 118 falls at 2.98 s. At 65 s his head is
-9 cm above the ground and the controller is still pushing. The recovery
-planner has never been called.
+**Fixed for settled falls.** At 50 kg and 9°, seed 118 fell at 2.98 s
+after advancing just 9 mm. The old controller was still pushing at 65 s.
+The [rollback trigger](../sisyphus/reversals.py) only tracked the peak
+above x = 3 m and required over 2 m of progress.
 
-[Cycle.step](../sisyphus/cycle.py) leaves the push phase on rollback.
-[Attempt](../sisyphus/reversals.py) only starts tracking the peak at
-x ≥ 3 m, then requires over 2 m of progress and a retreat of more than
-33 cm. Here the stone advanced just 9 mm. Also, the [batch
-evaluator](../sisyphus/evaluate_falls.py) ends a trial on a failed
-return. Its success rate answers how often he gets back in one attempt.
-It cannot tell us how long he would keep trying.
+[Cycle.step](../sisyphus/cycle.py) now checks for a low head and slow
+pelvis and stone for 0.18 s while pushing. It can start a recovery in
+place without changing grip. A normal rollback still takes priority.
+Seed 118 starts recovery at 3.70 s and reaches the upper hill at 32.86 s.
+A moving or unsettled fall can still time out.
 
 ```sh
 uv run --locked python -m sisyphus.evaluate_climb --mass 50 --slope 9 --start 118 --count 1
 uv run --locked python -m sisyphus.evaluate_falls runs/early --mass 50 --slope 9 --free --handoff hold --seeds 118 --falls 1 --seconds 65
 ```
 
-Separate detection of a fallen body from the hill's loss of traction.
-First log early falls without intervening. Test any new recovery route
-against these cases and the existing shared descent.
+The [evaluator](../sisyphus/evaluate_falls.py) records a failed return
+as `fell`. With attempts remaining, the next landing starts another row.
+Seeds 138 and 162 fell after their first rise, then returned on the second.
 
 ## 2. A previous roll can disqualify an otherwise identical guided rise
 
-**Open.** [LoadedRise.refine](../sisyphus/loaded.py) uses the raw pitch
+**Fixed.** [LoadedRise.refine](../sisyphus/loaded.py) used the raw pitch
 for pose error, candidate selection and a gate around 0.28 radians.
 MuJoCo keeps counting turns. At the second Heavy landing the pitch is
 −7.85 radians, physically equivalent to about −1.57.
@@ -42,7 +41,12 @@ guides passed on the original. All four failed on the equivalent pose.
 The two reference runs use [unrestricted search](../sisyphus/cycle.py),
 which already uses sine and cosine to evaluate tilt.
 
-To reproduce, run this from the repository root with the project environment.
+The guided search now subtracts turns completed before the landing from
+both the candidate poses and the live guide. The body and recorded motion
+retain continuous angles. The [test](../tests/test_evaluate_falls.py) checks
+that both guides produce identical commands at 0 and ±1 turn on this pose.
+
+To compare guide selection, run this in the project environment.
 
 ```python
 from pathlib import Path
@@ -56,7 +60,7 @@ from sisyphus.evaluate_falls import Trial, restore
 with TemporaryDirectory() as tmp, Rollout(nthread=4) as pool:
     root = Path(tmp)
     Trial(pool, 4, 0, root, screen=True).run(1)
-    for turns in (0, -1):
+    for turns in (0, -1, 1):
         trial = Trial(pool, 4, 0, root)
         with np.load(root / "0-1.npz") as landing:
             restore(trial, landing)
@@ -66,10 +70,6 @@ with TemporaryDirectory() as tmp, Rollout(nthread=4) as pool:
         plans = trial.search.try_guides()
         print(turns, [name for name, plan in plans.items() if plan is not None])
 ```
-
-Before mixing styles, measure rotations relative to the landing in the
-guided search. Preserve continuous angles in the live simulation. A guide
-can still discourage a new somersault without penalizing a previous one.
 
 ## 3. Timeouts looked like landings
 
@@ -94,7 +94,6 @@ varying uncertainty. Log the prediction alongside the live result.
 
 ## Regression check
 
-All 78 tests and Ruff passed. Re-running seed 100 after the recording
-change reproduced every stored trace field exactly, including all 4,860
-Steep and 6,946 Heavy frames. This checks the selected runs on this
-machine. The larger [evaluation tables](evaluation.md) are prior results.
+After the two control fixes, the four-fall runs for seed 100 still match
+all 4,860 Steep and 6,946 Heavy frames exactly on this machine. See
+[the evaluation guide](evaluation.md) for updated 50 kg results.

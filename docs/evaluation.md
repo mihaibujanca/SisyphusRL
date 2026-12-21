@@ -1,6 +1,61 @@
 # Evaluate uncurated falls
 
+## Current 50 kg result
+
+At 9° with Classic, `--free --handoff hold` and seeds 100–163, all 64
+starts reached a recovery decision and passed the support test. On the
+first recovery 62 pushed a metre and reached the upper hill. The other
+two fell again. In separate two-attempt runs, both reached the upper hill
+after the second recovery. The first failures still count.
+
+```sh
+uv run --locked python -m sisyphus.evaluate_falls runs/heavy64 --mass 50 --free --handoff hold --falls 1
+uv run --locked python -m sisyphus.evaluate_falls runs/retries --mass 50 --free --handoff hold --seeds 118 138 162 --falls 2 --seconds 100
+```
+
+The `trigger` column distinguishes a normal `rollback` from a settled
+`fall` during pushing. Seed 118 was the only early fall in the 64 starts.
+The head stayed below 60% of standing height while the absolute speeds of
+the pelvis and stone along the hill stayed below 0.45 and 0.30 m/s for
+0.18 s. The controller planned in place. A later `fell` outcome ends that
+observation. With attempts left the simulation continues to the next
+decision. A failed search still ends the trial.
+
+## Movement diversity
+
+Hold the starting arms (`--seeds`), mass, slope, controller and handoff
+fixed. Change the unrestricted planner's random seed or request exactly
+one guide. An unavailable guide gives `no_plan`. Other guide columns stay
+blank. The commands below reproduce the four selected examples.
+
+```sh
+for search in 11 10; do
+    uv run --locked python -m sisyphus.evaluate_falls "runs/back_$search" --mass 50 --seeds 100 --falls 1 --handoff hold --free --search-seed "$search"
+done
+for guide in quick brace; do
+    uv run --locked python -m sisyphus.evaluate_falls "runs/front_$guide" --mass 50 --seeds 138 --falls 1 --handoff hold --guide "$guide"
+done
+uv run replay.py --fall-trace runs/front_brace/138.npz
+```
+
+| Landing | Planner | Rise | First metre after handoff | Upper hill after handoff |
+| --- | --- | ---: | ---: | ---: |
+| 100, back | Free 11 | 2.66 s | 11.56 s | 20.48 s |
+| 100, back | Free 10 | 5.60 s | 8.04 s | 22.38 s |
+| 138, front | Quick | 2.60 s | 7.38 s | 16.18 s |
+| 138, front | Brace | 3.60 s | 3.54 s | 11.02 s |
+
+We checked that each pair had identical simulator state at the decision.
+All twelve searches (0–11) on landing 100 rolled backward and reached
+the upper hill. The two shown are the shortest and longest rises.
+On landing 138 the brace guide kept palm load above 10 N for 58% of
+the rise, compared with 31% for quick. Each comparison uses just one
+landing. It says little about success on other starts.
+
 ## Getting up and continuing at any pace
+
+The following handoff and slope tables predate the early-fall fix.
+The current controller can differ on starts that missed the old trigger.
 
 The 50 kg experiment keeps Classic frozen and allows backward
 rolls. Compare the same 64 starts, then continue the first 12 for up to
@@ -152,9 +207,8 @@ Read `falls.csv` with `fall == 1` for a rate per starting pose. A row is
 an attempt to observe a recovery. A timeout before the decision has
 `recovery_requested == 0`. Keep it in the denominator per start. Filter
 to `recovery_requested == 1` to study actual landings, including failed
-searches. Keep later falls separate because only successful runs reach
-them. A `no_plan` stops
-at the landing before any recovery actions are executed. `screened` counts
+searches. Keep later falls separate because their starting states depend
+on earlier outcomes. A `no_plan` stops at the landing before any recovery actions are executed. `screened` counts
 candidate states evaluated for pushing and `verified` counts full previews
 attempted. `upright` requires 0.30 continuous seconds in the standing test
 during recovery or the subsequent 3.5 seconds. `push` requires the head

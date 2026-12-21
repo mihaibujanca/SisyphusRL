@@ -38,9 +38,9 @@ milestone. The [README](README.md) links to experiments and replay commands.
 
 - [x] [Score getting up separately from sustained pushing](docs/evaluation.md#getting-up-and-continuing-at-any-pace).
   At 50 kg, 37 of 61 successful returns initially lost ground.
-- [ ] Detect falls below the steep section so he can try again even when
+- [x] Detect falls below the steep section so he can try again even when
   the rollback trigger never fired.
-- [ ] Make [guided recovery](docs/audit.md) independent of turns completed
+- [x] Make [guided recovery](docs/audit.md) independent of turns completed
   before the landing. Retest the same front pose with pitch shifted by ±2π.
 - [ ] Find a restrained recovery from flat on his back under the stone.
   Compare it with the unrestricted roll on the same saved landings.
@@ -55,6 +55,8 @@ Local files in `~/Projects/SisyphusRL/videos/`. The videos live outside Git.
 
 | What to watch | File |
 | --- | --- |
+| Same landing, different recovery searches at 50 kg | `21_matched_recoveries.mp4` |
+| Seed 118 falls early, recovers and climbs | `21_early_fall.mp4` |
 | Four forward falls at 11° with the 38 kg stone | `20_38kg_11deg.mp4` |
 | Comparing 9.5°, 10°, 11° and 12° at 38 kg | `20_38kg_slopes.mp4` |
 | Downhill force comparison at 10° | `20_load_swap.mp4` |

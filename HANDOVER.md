@@ -8,9 +8,9 @@ demonstration is preserved in [replays](docs/replays.md) and at
 
 ## What works
 
-- **Heavy** uses 50 kg at 9°. On 64 starts, 63 got up and 61 returned to
-  the upper section. Seed 118 fell before recovery armed. Seeds 138 and
-  162 got up and fell again. On a separate continuation of the first 12
+- **Heavy** uses 50 kg at 9°. All 64 starts got up, including the early
+  fall on seed 118. Of those, 62 returned to the upper section on the first
+  recovery. Seeds 138 and 162 fell again and succeeded on the second. On a separate continuation of the first 12
   starts, all completed four returns. The 48 landings were all on his back.
 - **Steep** uses 38 kg at 11°. All 12 tested starts returned after one
   fall, eight from forward landings. Seed 100 completed four consecutive
@@ -19,28 +19,23 @@ demonstration is preserved in [replays](docs/replays.md) and at
   reversed which stone Classic could push. A new incline can change which
   landings occur, even with identical controller weights.
 
-## Next experiment
+## Movement diversity
 
-Read the [audit](docs/audit.md) before comparing guides. Two issues
-can distort the comparison. The push controller can miss early falls,
-and guided recovery depends on how many times the body has rolled.
-Check that equivalent poses one turn apart can use the same guides
-before mixing restrained rises with rolls.
+The [audit fixes](docs/audit.md) preserve both four-fall runs. Test
+[matched landings](docs/evaluation.md#movement-diversity) with
+`--free --search-seed N` or `--guide NAME`. The two options vary recovery
+without changing the fall. The search seed defaults to zero.
 
-Study movement variety before changing the high-level controller. Hold the
-landing fixed to distinguish different ways of getting up from the effects
-of different falls. A useful pair is seed 138 at 50 kg and 9°. The guided
-rise succeeded where unrestricted search lost its footing again.
+On the first back landing from seed 100, twelve searches found twelve
+backward rolls. On the front landing from seed 138, Quick and Brace both
+worked. Brace spent an extra second getting up and reached the upper
+hill sooner. See [the clips](TODO.md#clips-worth-keeping).
 
-```sh
-uv run --locked python -m sisyphus.evaluate_falls runs/free138 --mass 50 --slope 9 --free --handoff hold --seeds 138 --falls 1
-uv run --locked python -m sisyphus.evaluate_falls runs/guided138 --mass 50 --slope 9 --handoff hold --seeds 138 --falls 1
-```
-
-Compare the two `138-1.npz` snapshots and render the `138.npz` traces.
-For later decisions, use [restore](docs/evaluation.md#reusing-a-landing).
-The snapshots include the search generator state. Keep a separate set of
-new starts for testing any changes chosen on these examples.
+Next, look for a second way out from under the stone on back landings.
+Keep the roll available. Compare strategies on the same saved landing
+and reserve new starts for testing. For later decisions, use
+[restore](docs/evaluation.md#reusing-a-landing). It also restores the
+planner RNG, so change it after restoring if varying proposals.
 
 ## Where higher-level work fits
 
