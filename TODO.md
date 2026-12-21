@@ -5,9 +5,9 @@ milestone. The [README](README.md) links to experiments and replay commands.
 
 ## Aesthetics to revisit
 
-- [ ] Watch the [expression comparison](docs/expression.md) without
-  labels. Does the difference in movement read as restraint or urgency?
-  Check whether it survives a change in recovery strategy.
+- [ ] Can a viewer recognize the same character across different landings?
+  Compare whole attempts without labels. Keep the [stride comparison](docs/expression.md#can-you-still-tell-them-apart-when-the-landing-changes)
+  as a check on how much the starting pose can change the reading.
 
 - [ ] **How long should the climb feel?** The 50 kg stone makes the effort
   convincing, but the climb may feel slow to a viewer. Watch several cycles

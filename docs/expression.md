@@ -66,3 +66,49 @@ before seeing the outcome, apply it on new landings, and measure how often
 it changes both skills while preserving the climb. Keep the existing
 [exploration probability](evaluation.md#style-and-exploration) independent
 of that preference.
+
+## Can you still tell them apart when the landing changes?
+
+The first comparison was hard to read. Both takes shared a descent and a
+backward roll, and the speed filter excluded an obvious visible difference.
+
+The [stride experiment](../sisyphus/response.py) crosses two existing
+push policies with a continuous response to losing ground. The names
+Classic and Stoic identify checkpoints. Watch without assigning either
+one a character in advance.
+
+```sh
+uv run --locked python -m sisyphus.response runs/stride --seeds 136 176 177 178 179
+uv run replay.py --fall-trace runs/stride/classic_0.0/136.npz
+uv run replay.py --fall-trace runs/stride/stoic_10.0/136.npz
+```
+
+Each policy has a learned periodic input. With downhill stone speed
+`v` in m/s, multiply that input by `1 + gain * clip(v, 0, 1)^2`.
+The default comparison uses gains 0 and 10. Try intermediate values with
+`--gains 0 2.5 5 10`. The usual joint limits still apply. The rule has no
+phase input. It applies whenever the push controller acts, including
+during the descent and in the recovery planner's handoff previews.
+The rise itself still uses unrestricted search. Its movement can change
+through the landing and the preview. It has no style objective.
+
+Each run starts on the same 9° hill with 50 kg. Start 136 was selected
+after looking at exploratory runs. The other four starts test those
+same settings. All four combinations returned to the upper hill on 136.
+
+| Controller | Gain | Returned on starts 176–179 | Miss |
+| --- | ---: | ---: | --- |
+| Classic | 0 | 3/4 | Fell again on 178 |
+| Classic | 10 | 4/4 | |
+| Stoic | 0 | 4/4 | |
+| Stoic | 10 | 3/4 | Lost the stone on 179, timed out before recovery |
+
+Both Classic variants fell early on 179. Their returns count from that
+first fall. On 136 Classic at zero gain came up from his knees while
+Stoic at high gain rolled over his head. On 176 the roles reversed.
+The gait contrast survived the change in start. The recovery contrast
+depended strongly on the landing. These are exploratory runs.
+
+Each folder has a `results.jsonl` with the controller, gain and outcome.
+For a saved landing, call `configure(cycle, gait, gain)` again before
+restoring it. The snapshot itself only records simulator and trial state.
