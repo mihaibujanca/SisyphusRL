@@ -1,6 +1,6 @@
 # Low-level control handover
 
-The current branch is `codex/motor-skills`. The two [reference
+GitHub defaults to `main`. The two [reference
 runs](README.md#watch-a-run) use frozen Classic, unrestricted recovery
 search and the eight-second `hold` preview. The earlier selected
 demonstration is preserved in [replays](docs/replays.md) and at
@@ -20,6 +20,12 @@ demonstration is preserved in [replays](docs/replays.md) and at
   landings occur, even with identical controller weights.
 
 ## Next experiment
+
+Read the [audit](docs/audit.md) before comparing guides. Two issues
+can distort the comparison. The push controller can miss early falls,
+and guided recovery depends on how many times the body has rolled.
+Check that equivalent poses one turn apart can use the same guides
+before mixing restrained rises with rolls.
 
 Study movement variety before changing the high-level controller. Hold the
 landing fixed to distinguish different ways of getting up from the effects

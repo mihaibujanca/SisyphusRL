@@ -1,52 +1,102 @@
 # SisyphusRL
 
-A planar humanoid pushes a stone almost to the summit. The stone rolls back,
-they fall together, and he has to get up under the load and start again.
-One MuJoCo simulation runs through the whole sequence.
+Suppose you taught Sisyphus to push the stone on a hill where he could
+reach the top. Then, one day, you changed the hill.
 
-![One continuous climb, fall, rise and return to the stone on the 11° hill](docs/cycle.jpg)
+How many times would he have to fall before he stopped expecting to make it?
 
-The project is about hierarchical control. The current milestone gives a
-future high-level policy two reproducible settings for studying **when to
-switch skills**. A learned pushing controller and a recovery planner already
-work together. The choice of when to switch is still rule-based.
+![Sisyphus climbs, falls with the stone, gets back to his knees and pushes again](docs/cycle.jpg)
+
+SisyphusRL is an art project about what, if anything, Sisyphus learns
+from repetition. The gods can oblige him to keep pushing. That leaves
+quite a lot undecided about what he expects to happen on the next attempt.
+
+An [early version](https://github.com/mihaibujanca/SisyphusRL/tree/3081f7471677270f566c151a48c40b55426226bb) let him keep a value function
+trained on the kinder hill. You could watch the reward he expected and
+the reward he received pull apart. In the current version the interesting
+moment is often down at the bottom, when he's got a foot stuck under the
+stone and is trying to work out what to do with his elbows.
 
 ## Watch a run
 
-Use Python 3.12, [uv](https://docs.astral.sh/uv/) and FFmpeg with libx264.
-From the repository root, run either command. The weights are included.
+With Python 3.12, [uv](https://docs.astral.sh/uv/) and FFmpeg with libx264,
+run either command from the repository root. The weights are included.
 
 ```sh
-uv run replay.py steep
 uv run replay.py heavy
+uv run replay.py steep
 ```
 
-| Replay | Stone and base slope | What to watch for |
-| --- | --- | --- |
-| `steep` | 38 kg at 11° | Four forward falls, getting back onto his knees and regaining contact |
-| `heavy` | 50 kg at 9° | Four backward falls, rolling out and fighting to regain lost ground |
-| `sequence` | 38 kg at 9° | Earlier curated demonstration with four different restrained recoveries |
+**Heavy** gives him 50 kg on a 9° slope. Watch how much ground he can
+lose *after* getting up. **Steep** gives the same controller 38 kg at
+11°. He tends to land face down and has to get his knees under him.
+Each film follows four falls in one continuous MuJoCo simulation, with
+no cuts or resets. Both start from seed 100.
 
-Each command prints an MP4 path under `runs/replays/`. The two baselines
-use seed 100, the same controller settings on every fall and no position
-resets. Planning takes wall time. The videos play at simulation speed.
-Add `--debug-roll` to see the stone's rotation marker.
+The commands print MP4 paths under `runs/replays/`. Planning takes time.
+Playback is at simulation speed. Add `--debug-roll` to mark the stone.
+
+To change who or what brings him down, try these shorter takes.
+
+```sh
+uv run replay.py normal fatigue divine slip combined
+```
+
+In *Fatigue*, the work he's done eats into the force his joints can exert.
+In *Divine*, something pushes the stone back. In *Combined*, the hill
+steepens and he loses his footing as the stone turns. [All five takes](docs/replays.md#saved-modes)
+use the same pushing policy.
+
+## The experiments
+
+The idea is to keep the hill, the goal and the rewards fixed, then vary
+what goes on inside Sisyphus. The summit has to matter to him. If every
+uphill metre pays well enough, a little stretch of hill he can cover
+over and over might suit him perfectly.
+
+One biological starting point is the idea of a dopamine signal tracking
+a discrepancy between what was expected and what happened. In a simulation
+we can play with that discrepancy. We can make a good surprise last all
+the way up the hill and a bad one wear off by the time he hits the ground.
+
+### Variations to try
+
+- **Memory.** One Sisyphus remembers every fall. Another remembers just
+  enough of the last ascent to know it was going well.
+- **Mood.** Give him a running estimate of how well things have been going.
+  Let it bias what he expects from the next step. Does his confidence
+  settle, or does he swing between overestimating and underestimating
+  what he can do?
+- **Anticipation.** He knows the stone will roll back. Does he brace
+  differently if he can predict exactly when? What if he's very confident
+  in a poor estimate?
+- **Compulsion.** Give him enough experience to know the summit is out
+  of reach. In one version he must keep trying. In another he can stop.
+
+How much of the difference can you see in the movement alone? A pause
+under the stone, a scramble, or the way he puts his hands back can make
+the same task look frantic, stoic or very funny.
 
 ## How the loop works
 
-1. [Classic](sisyphus/push.py) reads body state, relative stone motion
-   and palm loads. Every 20 ms it commands ten joint servos.
-2. [The hill](sisyphus/reversals.py) steepens near the top. Once the stone
-   rolls back, traction drops. [Cycle](sisyphus/cycle.py) restores grip near
-   the bottom and waits for the slide to settle.
-3. The planner samples recoveries from the actual landing. It [previews
-   Classic](sisyphus/handoff.py) in a private simulation for eight seconds.
-   It can accept a slow start, even one that initially loses ground.
-4. The live body executes the chosen rise open loop. Classic takes over
-   with feedback. [Evaluation](sisyphus/assess_rise.py) records getting up,
-   pushing one metre and reaching the upper section separately.
+Today the decision to try again is built in. There is no learned expectation
+of the summit in these replays. The work so far gives the experiments a
+body that can carry on from one attempt to the next.
 
-## Measure a change
+1. [Classic](sisyphus/push.py) reads the body, stone and palm forces and
+   commands ten joint servos 50 times a second.
+2. [The hill](sisyphus/reversals.py) changes grip. [Cycle](sisyphus/cycle.py)
+   switches between pushing, sliding, coming to rest and getting up.
+3. At each landing a [planner](sisyphus/handoff.py) tries possible rises
+   in copies of the scene. It previews eight seconds of pushing before
+   accepting a plan. The rise runs without feedback, then Classic takes over.
+
+The [control audit](docs/audit.md) covers early falls, the effect of
+previous rolls on guided movement and the limits of the preview.
+The [selected sequence](docs/replays.md#four-falls-and-recoveries) varies the
+guides and cadence deliberately. Run it with `uv run replay.py sequence`.
+
+## Run a comparison
 
 ```sh
 uv sync --locked
@@ -55,31 +105,11 @@ uv run --locked python -m sisyphus.evaluate_falls runs/check --free --handoff ho
 uv run replay.py --fall-trace runs/check/100.npz
 ```
 
-Choose a fresh output directory for each batch. Inspect `falls.csv` alongside
-the video. Use `--mass 38 --slope 11` for the other baseline. Keep `--free
---handoff hold` explicit. The evaluator's defaults reproduce the older
-guided experiment.
+Choose a fresh output directory for each batch. Compare `falls.csv` with
+the footage. Getting up, pushing a metre and reaching the upper hill are
+separate events. Use `--mass 38 --slope 11` for Steep. Both reference runs use
+`--free --handoff hold`. Omitting those flags selects the older guided experiment.
 
-| Baseline | First climb to upper section | Returned there after a fall |
-| --- | ---: | ---: |
-| 50 kg at 9° | 63/64 | 61/64 |
-| 38 kg at 11° | 59/64 | 12/12 |
-
-The 64 starts vary the initial arm angles on seeds 100–163. The smaller
-return sample uses seeds 100–111. The upper section starts at 4.21 m.
-At 50 kg, 37 of the 61 successful returns were still downhill of the
-handoff point after 3.5 seconds.
-
-**Current limits.** Early falls can leave him in push mode. The planner
-needs a simulator at each landing, and the chosen rise cannot adapt to a
-new disturbance mid-motion. Backward rolls dominate the heavy baseline.
-The next experiment is movement diversity on matched landings.
-
-## Project guide
-
-- [Handover](HANDOVER.md) and [open questions](TODO.md)
-- [Evaluation, slope and mass comparisons, branching from landings](docs/evaluation.md)
-- [Push styles, checkpoints and training](docs/pushing.md)
-- [Balance and recovery experiments](docs/recovery.md) and [research notes](LITERATURE.md)
-- [Selected replays, reversal modes and the earlier demo](docs/replays.md)
-- [Development guide](AGENTS.md)
+- [Results, measurement and branching from the same landing](docs/evaluation.md)
+- [Push styles and training](docs/pushing.md) · [Recovery experiments](docs/recovery.md) · [Research notes](LITERATURE.md)
+- [Handover](HANDOVER.md) · [Open questions](TODO.md) · [Development guide](AGENTS.md)

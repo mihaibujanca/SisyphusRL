@@ -40,6 +40,8 @@ milestone. The [README](README.md) links to experiments and replay commands.
   At 50 kg, 37 of 61 successful returns initially lost ground.
 - [ ] Detect falls below the steep section so he can try again even when
   the rollback trigger never fired.
+- [ ] Make [guided recovery](docs/audit.md) independent of turns completed
+  before the landing. Retest the same front pose with pitch shifted by ±2π.
 - [ ] Find a restrained recovery from flat on his back under the stone.
   Compare it with the unrestricted roll on the same saved landings.
 - [ ] Learn to recover from varied landings using feedback. Test whether he

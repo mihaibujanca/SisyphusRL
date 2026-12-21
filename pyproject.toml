@@ -1,7 +1,7 @@
 [project]
 name = "sisyphusrl"
 version = "0.1.0"
-description = "Planar humanoid motor skill experiments in MuJoCo"
+description = "An art project exploring repetition, learning and the myth of Sisyphus in MuJoCo"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

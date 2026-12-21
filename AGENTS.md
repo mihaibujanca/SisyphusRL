@@ -1,9 +1,15 @@
 # Working on SisyphusRL
 
-Read [README.md](README.md) for the current baselines, [HANDOVER.md](HANDOVER.md)
+Read [README.md](README.md) for the artistic questions and reference runs, [HANDOVER.md](HANDOVER.md)
 for active work and [TODO.md](TODO.md) for deferred ideas. Check the branch and
-worktree before editing. The older project on local `main` uses a different
-controller and assets.
+worktree before editing. GitHub defaults to `main`. A separate checkout
+may still have the older controller and local edits. Check its commit
+before assuming it matches the remote.
+
+Keep the artistic question visible when designing an experiment. Distinguish
+changes to the world, the body, the goal and what the agent learns or remembers.
+When comparing internal mechanisms, hold the other conditions fixed. Describe
+what a viewer can observe separately from any biological interpretation.
 
 ## Local workflow
 
