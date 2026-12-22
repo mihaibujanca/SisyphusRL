@@ -159,7 +159,20 @@ class Cycle:
         self.preferred, self.selected = self.preference.choose(self.options, self.choice_rng)
         return proposals[self.selected]
 
-    def step(self):
+    def begin_rise(self):
+        """Plan from a settled landing without advancing the live body."""
+        if self.phase != "landed":
+            raise ValueError("Recovery requires a settled landing")
+        self.quiet = 0
+        self.plan = self.plan_recovery()
+        if self.plan is None:
+            return False
+        self.index = 0
+        self.phase = "rise"
+        return True
+
+    def step(self, *, stop_at_landing=False):
+        """Advance one tick, optionally yielding at the decision before planning."""
         a, d = self.attempt, self.body.data
         if self.phase == "push":
             if a.rolled_back:
@@ -173,13 +186,10 @@ class Cycle:
         if self.phase == "catch":
             self.catch()
         if self.phase == "landed":
-            # A restored decision enters here without another physics tick.
-            self.quiet = 0
-            self.plan = self.plan_recovery()
-            if self.plan is None:
+            if stop_at_landing:
+                return
+            if not self.begin_rise():
                 raise RuntimeError(f"No verified recovery from landing at {d.time:.2f} s")
-            self.index = 0
-            self.phase = "rise"
 
         if self.phase == "rise":
             self.body.advance(self.plan[self.index])

@@ -1,7 +1,16 @@
 # SisyphusRL TODO
 
-Keep open questions here. The [handover](HANDOVER.md) describes the four-recovery
-milestone. The [README](README.md) links to experiments and replay commands.
+Keep open questions here. The [handover](HANDOVER.md) describes the
+transition to higher-level experiments. The [README](README.md) links
+to experiments and replay commands.
+
+## High-level policy ideas
+
+- [ ] **Would muscle fatigue lead him to use the boulder as a backrest?**
+  Let him choose when to rest and when to push again. Compare the same
+  climbs with fatigue off, with the original cumulative fatigue, and with
+  strength that recovers during rest. Does he learn to prop himself against
+  the stone without a prescribed pose or a reward for leaning on it?
 
 ## Aesthetics to revisit
 
@@ -56,9 +65,10 @@ milestone. The [README](README.md) links to experiments and replay commands.
   keep contact and avoid a long downhill scramble on new landings.
 - [ ] Learn to recover from varied landings using feedback. Test whether he
   can get back into position, regain hand contact and resume Classic.
-- [ ] Expose the settled landing as a decision point. Preview and execute
-  the chosen gait together. Report the next landing, elapsed time, retries
-  and failures. Compare with always choosing Braced or always choosing Stoic.
+- [x] [Expose the landing as a decision point](docs/motor.md). Choose
+  the gait before planning. Return live outcomes and planner cost.
+- [ ] Compare higher-level choices with always choosing Braced or always
+  choosing Stoic. Include retries, missed decisions and failures.
 
 ## Clips worth keeping
 

@@ -32,10 +32,15 @@ what a viewer can observe separately from any biological interpretation.
 - [Humanoid](sisyphus/humanoid.py) maps ten normalized actions to servo
   targets at 50 Hz. The simulator integrates ten 2 ms substeps per action.
   Coordinates are relative to the slope. Gravity supplies the base incline.
+- For higher-level experiments call [Motor](sisyphus/motor.py) through
+  the [explicit skill interface](docs/motor.md). Leave the automatic
+  reference runs intact. Keep policy memory and rewards outside the motor
+  layer. Record traces only when needed.
 - [Cycle](sisyphus/cycle.py) owns the live phase transitions. Use
   `Cycle(pool, threads, seed=100, mass=50, slope=9, handoff="hold")` for
-  the heavy reference. One `step()` advances one control tick. Keep the
-  body, stone and contacts continuous between skills.
+  the heavy reference. One `step()` advances one control tick. The optional
+  `stop_at_landing=True` yields before planning without an extra tick.
+  Keep the body, stone and contacts continuous between skills.
 - Search may branch in private data. The live body receives motor targets
   only. Distinguish environment interventions, planner checks, live metrics
   and learned rewards. Prefer task outcomes over prescribing a joint sequence.

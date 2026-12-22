@@ -85,9 +85,11 @@ the same task look frantic, stoic or very funny.
 
 ## How the loop works
 
-Today the decision to try again is built in. There is no learned expectation
-of the summit in these replays. The work so far gives the experiments a
-body that can carry on from one attempt to the next.
+In the reference replays the decision to try again is built in. There
+is no learned expectation of the summit yet. For experiments, the
+[motor interface](docs/motor.md) gives control back at a landing, before
+Sisyphus starts to get up. Choosing how he will push can change how he
+lands on the next fall.
 
 1. [Classic](sisyphus/push.py) reads the body, stone and palm forces and
    commands ten joint servos 50 times a second.
@@ -97,8 +99,9 @@ body that can carry on from one attempt to the next.
    in copies of the scene. It previews eight seconds of pushing before
    accepting a plan. The rise runs without feedback, then Classic takes over.
 
-[What can the next policy actually control?](docs/motor-inventory.md)
-Choosing a gait before he gets up can change how he lands on the next fall.
+[Try a decision](docs/motor.md#first-decision) or see [which choices work
+reliably](docs/motor-inventory.md). The explicit skills remain available
+as controls and as sources of examples for future motor learning.
 
 For a different take, [choose among verified recoveries](docs/evaluation.md#style-and-exploration).
 A preference can favour a direct rise, a roll, a quick return or less

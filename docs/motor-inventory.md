@@ -10,6 +10,11 @@ as the familiar slower reference and measure retries. Keep Low and Thigh
 for experiments where getting past the crest is allowed. All names here
 refer to saved weights.
 
+The [explicit motor interface](motor.md) now exposes that decision and
+the experimental balance pause. The comparison below also includes
+diagnostic changes such as abrupt gait switches that are outside the
+interface.
+
 ## Which commands work?
 
 | Request | What the body can do now | Limit |
@@ -20,7 +25,7 @@ refer to saved weights.
 | Change gait immediately | Replace weights and frequency while keeping time and palm loads | Strong dependence on switch timing and direction. |
 | Keep trying as ground is lost | [Stride gain](expression.md#can-you-still-tell-them-apart-when-the-landing-changes) changes the learned rhythm continuously with downhill speed | Experimental. One high-gain Stoic run lost the stone and timed out. |
 | Regain hand contact | The planner checks future support and combined palm pressure near the stone | No independent approach, place-both-hands or retrieve-a-distant-stone command. |
-| Pause during Classic | The [recurrent balance controller](pause.md) can brace against the stone for five seconds at selected points in the stride | The abrupt restart fails. A [planned transition](pause.md#resuming-classic) got Classic back uphill on 219 of 262 surviving pauses. This is a separate first-climb experiment. |
+| Pause during Classic | The [recurrent balance controller](pause.md) can brace against the stone for five seconds at selected points in the stride | The abrupt restart fails. A [planned transition](pause.md#resuming-classic) got Classic back uphill on 219 of 262 surviving pauses. Only the first climb has been benchmarked. |
 
 The old [balance and feedback experiments](recovery.md) are separate.
 The live loop uses [Cycle](../sisyphus/cycle.py), and the terrain controls
@@ -131,21 +136,14 @@ each row the columns reuse the same seeds.
 Different clock frequencies can change phase instantly. These results
 do not isolate phase from the current pose and contact conditions.
 
-## Suggested stopping point
+## Where to start the next experiment
 
-Freeze the weights for the first experiment where a decision lasts one
-attempt. There is enough variation in time and landing to study a choice.
-Before training, expose the decision in the live loop and test it on fresh
-starts against always choosing each gait. Record the requested and executed
-action, simulated duration, progress, next landing, retry and failure.
-Include planner cost separately. Bound waits and return an explicit failure
-if no plan or next landing appears. A failed trial must stay in the results.
-
-A practical check is whether two different choices from the same landing
-both produce another decision and lead to measurably different outcomes.
-If the question requires changing speed mid-stride, staying still under
-load or refusing to push, those experiments need their own motor tests.
-
+The [handover](../HANDOVER.md) records the first test through the live
+interface on six additional matched starts. The policy can now choose a
+gait at an actual landing and observe the next one. Keep the weights fixed,
+bound retries and include the failures. The gait evaluator below remains
+useful for comparing fixed schedules and isolating the cost of switching
+after planning.
 
 ## Reproduce the inventory
 

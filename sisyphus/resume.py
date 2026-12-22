@@ -46,7 +46,8 @@ def preview(attempt):
     return trial
 
 
-def execute(a, knots, steps, advance):
+def transfer(a, knots, steps, advance):
+    """Run only the transfer. Preserve the low-head streak for the next controller."""
     b = a.body
     classic = a.actor
     a.actor = Transition(b, knots, steps)
@@ -56,9 +57,16 @@ def execute(a, knots, steps, advance):
             advance("transition")
             down = down + 1 if low(b) else 0
             if down >= round(0.10 / b.dt) or a.rolled_back or b.data.qpos[13] >= STEEP_START:
-                return dict(outcome="failed_transition")
+                return None
     finally:
         a.actor = classic
+    return down
+
+
+def execute(a, knots, steps, advance):
+    down = transfer(a, knots, steps, advance)
+    if down is None:
+        return dict(outcome="failed_transition")
     return climb(a, advance, down)
 
 
