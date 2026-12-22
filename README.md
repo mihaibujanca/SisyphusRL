@@ -17,6 +17,20 @@ the reward he received pull apart. In the current version the interesting
 moment is often down at the bottom, when he's got a foot stuck under the
 stone and is trying to work out what to do with his elbows.
 
+## Play with the motor skills
+
+On macOS, double-click [Playground.command](Playground.command). Or run
+`uv run --locked python playground.py` from this checkout with Python 3.12
+and Tk. Press **⌘ Return** to run the example beside the simulation.
+Try changing `motor.push(4)` to `motor.push(6.08)`, then `motor.push(6)`.
+Watch what a difference 80 milliseconds makes to his balance.
+
+The [Python API reference](docs/api.md) is also in the window under
+**API guide**. Variables survive between runs. Scrub the timeline to
+inspect a movement. New commands continue from the live end of the take.
+The playground runs trusted local Python and keeps the trace in memory.
+No videos are saved automatically.
+
 ## Watch a run
 
 With Python 3.12, [uv](https://docs.astral.sh/uv/) and FFmpeg with libx264,

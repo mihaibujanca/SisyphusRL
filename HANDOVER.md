@@ -16,6 +16,8 @@ and separate work. Verify the branch before editing. GitHub defaults to
 1. Read the [artistic questions](README.md#the-experiments) and the
    [motor interface and design decisions](docs/motor.md). Run its short
    example. It uses no ignored files and creates no videos.
+   For an editable run, launch `uv run --locked python playground.py`.
+   The [Python API reference](docs/api.md) is also in the window.
 2. Keep the existing motor weights, planner and Combined hill fixed.
    Call [Motor](sisyphus/motor.py) from outside the control loop. Use
    `observe()` and each result's `after.available` to decide what to do.

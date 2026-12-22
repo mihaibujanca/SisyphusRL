@@ -1,5 +1,8 @@
 # The boundary between movement and choice
 
+Use the [API reference and playground](api.md) for signatures, commands
+and examples. This page explains the design and experiment boundaries.
+
 Start with **explicit skills**. A higher-level policy chooses an available
 skill and its arguments. The motor layer owns the movement, contact physics
 and transitions. A caller can use a fixed schedule, a human choice or a
