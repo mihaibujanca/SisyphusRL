@@ -1,5 +1,21 @@
 # Evaluate uncurated falls
 
+## Run a comparison
+
+Use a fresh output directory for each batch. Run from the repository root.
+
+```sh
+uv sync --locked
+uv run --locked pytest -q
+uv run --locked python -m sisyphus.evaluate_falls runs/check --free --handoff hold --mass 50 --slope 9 --seeds 100 101 --falls 1
+uv run replay.py --fall-trace runs/check/100.npz
+```
+
+Compare `falls.csv` with the footage. Getting up, pushing a metre and
+reaching the upper hill are separate events. Use `--mass 38 --slope 11`
+for Steep. Both reference runs use `--free --handoff hold`. Omitting
+those flags selects the older guided experiment.
+
 ## Current 50 kg result
 
 At 9° with Classic, `--free --handoff hold` and seeds 100–163, all 64

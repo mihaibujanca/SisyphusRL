@@ -1,7 +1,24 @@
 # Replays and reversal modes
 
-For the two uncurated baselines, see the [quick start](../README.md).
-The commands here reproduce earlier scenes from the repository root.
+## Reference replays
+
+The [Heavy and Steep commands](../README.md#render-a-replay) both start
+from seed 100. In Heavy, watch how much ground he can lose after getting
+up. In Steep he lands face down and has to get his knees under him.
+Planning takes time, but the film plays at simulation speed. Add
+`--debug-roll` to mark the stone.
+
+[Classic](../sisyphus/push.py) reads the body, stone and palm forces and
+commands ten joint servos 50 times a second. As [grip](../sisyphus/reversals.py)
+changes, [Cycle](../sisyphus/cycle.py) switches between pushing, sliding,
+settling and getting up. At each landing the [planner](../sisyphus/handoff.py)
+tries rises in copies of the scene and previews eight seconds of pushing.
+The chosen rise runs without feedback, then Classic takes over.
+
+To compare two endings to the same [pause](pause.md), run
+`uv run replay.py pause resume`. To vary what brings him down, run
+`uv run replay.py normal fatigue divine slip combined`. The [early
+films](early-experiments.md) use a different controller.
 
 ## Four falls and recoveries
 

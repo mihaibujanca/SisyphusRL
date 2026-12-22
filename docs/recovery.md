@@ -1,7 +1,7 @@
 # Balance and recovery experiments
 
 These training recipes document the earlier standalone skills. The current
-[continuous controller](../README.md#how-the-loop-works) uses search at each
+[continuous controller](replays.md#reference-replays) uses search at each
 landing. Run commands from the repository root and use fresh output folders.
 Models under `runs/` must be trained locally before use.
 

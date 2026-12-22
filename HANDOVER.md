@@ -7,13 +7,13 @@ No such policy has been trained yet.
 
 ## Start here
 
-Use the checkout containing `sisyphus/motor.py`. On this Mac it is
-`~/.codex/worktrees/skills/SisyphusRL` on `codex/motor-skills`.
-The checkout under `~/Projects/SisyphusRL` has an older local `main`
-and separate work. Verify the branch before editing. GitHub defaults to
-`main`. Local milestone commits may be ahead of the remote.
+Use `main` in `~/Projects/SisyphusRL` on this Mac. Check the branch with
+`git status -sb` if working in another checkout. The earlier recovery
+curriculum and scene are preserved on `codex/legacy-recovery`. See the
+[early experiments](docs/early-experiments.md) for the films and the
+original comparison of predicted and realised rewards.
 
-1. Read the [artistic questions](README.md#the-experiments) and the
+1. Read the [artistic questions](README.md) and the
    [motor interface and design decisions](docs/motor.md). Run its short
    example. It uses no ignored files and creates no videos.
    For an editable run, launch `uv run --locked python playground.py`.
@@ -21,7 +21,7 @@ and separate work. Verify the branch before editing. GitHub defaults to
 2. Keep the existing motor weights, planner and Combined hill fixed.
    Call [Motor](sisyphus/motor.py) from outside the control loop. Use
    `observe()` and each result's `after.available` to decide what to do.
-   Preserve [Cycle](sisyphus/cycle.py) and the [reference replays](README.md#watch-a-run)
+   Preserve [Cycle](sisyphus/cycle.py) and the [reference replays](README.md#render-a-replay)
    as automatic controls.
 3. Pick one experimental question before choosing a learning algorithm.
    A useful first comparison is how previous attempts inform the next

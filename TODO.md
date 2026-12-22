@@ -1,10 +1,23 @@
 # SisyphusRL TODO
 
 Keep open questions here. The [handover](HANDOVER.md) describes the
-transition to higher-level experiments. The [README](README.md) links
-to experiments and replay commands.
+transition to higher-level experiments. The [README](README.md) introduces
+the project and the reference replays.
 
 ## High-level policy ideas
+
+Hold the hill, goal and rewards fixed. Can a viewer distinguish the
+following variations from the movement alone?
+
+- [ ] **Memory.** Compare remembering every fall with remembering just
+  the last ascent. Try letting [good and bad surprises](docs/early-experiments.md#what-would-he-learn-on-the-way-down)
+  influence the next attempt for different lengths of time.
+- [ ] **Mood.** Let recent outcomes bias his expectations. Does his
+  confidence settle or swing between optimism and pessimism?
+- [ ] **Anticipation.** Does he brace differently if he knows when the
+  stone will roll back? What if he's very confident in a poor estimate?
+- [ ] **Compulsion.** Once he knows the summit is out of reach, compare
+  a Sisyphus who must keep trying with one who can stop.
 
 - [ ] **Would muscle fatigue lead him to use the boulder as a backrest?**
   Let him choose when to rest and when to push again. Compare the same
