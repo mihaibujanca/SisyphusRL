@@ -1,5 +1,10 @@
 # Why the sim behaves the way it does
 
+These notes describe the scripted controller and the fixed slippery strip
+in `3081f74`. Later versions changed how the hill loses grip. See
+[the early experiments](docs/early-experiments.md) for the two films,
+the reward predictions and instructions for replaying that version.
+
 Slope frame: flat floor + gravity tilted 9° (`gravity="-1.535 0 -9.690"`, uphill = +x).
 Physically identical to an inclined plane; controller math is rotation-free and the
 post-summit reset is an exact symmetry operation. Biped ~53 kg, boulder r=0.75 m.

@@ -41,15 +41,49 @@ FLOOR_MU_SLIP = 0.09   # below tan(9°)=0.158 so the boulder still slides back,
 
 class SisyphusEnv(gym.Env):
     metadata = {"render_modes": ["rgb_array"], "render_fps": 50}
+    PRONE_HORIZON = 300   # steps (~6 s) cap on a curriculum get-up attempt
 
     def __init__(self, residual_scale: float = 0.15, render_mode: str | None = None,
-                 max_steps: int = 9000):
+                 max_steps: int = 9000, prone_start_prob: float = 0.0,
+                 recovery_scale: float = 1.2, climb_ckpt: str | None = None):
         self.model = mujoco.MjModel.from_xml_path(str(SCENE))
         self.data = mujoco.MjData(self.model)
         self.frame_skip = 10
         self.dt = self.model.opt.timestep * self.frame_skip  # 0.02 s
         self.controller = SisyphusController(self.model, dt=self.dt)
         self.residual_scale = residual_scale
+        # the residual is tiny (0.15) so it can only refine the scripted climb —
+        # nowhere near the authority to drive a get-up from prone. So the
+        # effective scale RAMPS UP toward recovery_scale as the torso drops, giving
+        # the policy near-full actuator authority to stand up when it is down,
+        # while keeping the gentle nudge when upright so the climb is preserved.
+        self.recovery_scale = recovery_scale
+        self.prone_start_prob = prone_start_prob
+        # curriculum: REAL top-slip-fall settle states — the actual distribution
+        # the recovery faces after sliding down WITH the boulder — so get-up is
+        # practiced densely on the right poses instead of once per long episode.
+        # (recover_v9 failed in deployment because it was trained on the older
+        # foot-of-hill prone captures, out of distribution for the real topple.)
+        _tf = SCENE.parent / "topfall_poses.npy"
+        _pp = SCENE.parent / "prone_poses.npy"
+        _src = _tf if _tf.exists() else _pp
+        self._prone_poses = np.load(_src) if _src.exists() else None
+        # FROZEN climb policy: PPO fine-tuning of the shared policy degrades the
+        # fragile climb. So we freeze a trained climber (doomed_v2) for the
+        # UPRIGHT regime and let the trainable policy act only when DOWN. The two
+        # are blended by the same `down` factor in step(): upright executes the
+        # frozen climb (cannot degrade), down executes the trainable get-up.
+        self._climb = None
+        if climb_ckpt is not None:
+            import torch
+            from .train_ppo import Agent
+            ck = torch.load(climb_ckpt, map_location="cpu", weights_only=False)
+            cdim = ck["agent"]["actor_mean.0.weight"].shape[1]
+            ag = Agent(cdim, self.model.nu); ag.load_state_dict(ck["agent"]); ag.eval()
+            self._torch = torch
+            self._climb = ag
+            self._climb_dim = cdim
+            self._climb_mean, self._climb_var = ck["obs_rms"][0], ck["obs_rms"][1]
         self.render_mode = render_mode
         self.max_steps = max_steps
         self._renderer = None
@@ -66,6 +100,13 @@ class SisyphusEnv(gym.Env):
         self.hi = m.actuator_ctrlrange[:, 1]
 
         self._floor_gid = m.geom("floor").id
+        # hand/arm geoms — used to forbid CRAWLING: a real stand is on the feet,
+        # with nothing else (paddles/forearms/knees/torso) bearing on the ground.
+        self._hand_gids = {m.geom(n).id for n in
+                           ("paddle_l", "paddle_r", "farm_l", "farm_r",
+                            "shin_l", "shin_r")}
+        self._paddle_gids = {m.geom("paddle_l").id, m.geom("paddle_r").id}
+        self._ground_gids = {self._floor_gid, m.geom("hillfoot").id}
         self._ball_gid = ball_gid = m.geom("ball").id
         self._bf_pair = next(
             i for i in range(m.npair)
@@ -85,6 +126,22 @@ class SisyphusEnv(gym.Env):
         self.data.qpos[:] += noise
         mujoco.mj_forward(self.model, self.data)
         self._place_ball_at_hands()
+        # curriculum: with prone_start_prob, (re)spawn face-down at the foot of
+        # the hill from a real captured fall state, so the policy practices the
+        # get-up densely instead of only once per climb-and-fall. Joints get a
+        # little noise so it does not memorise one pose.
+        self._prone_episode = False
+        if (self._prone_poses is not None
+                and self.np_random.random() < self.prone_start_prob):
+            pose = self._prone_poses[self.np_random.integers(len(self._prone_poses))].copy()
+            pose[self.j_qadr] += self.np_random.uniform(-0.05, 0.05, size=self.j_qadr.shape)
+            self.data.qpos[:] = pose
+            self.data.qvel[:] = 0.0
+            mujoco.mj_forward(self.model, self.data)
+            self._prone_episode = True   # short-horizon get-up practice episode
+        # latched recovery state: start FALLEN iff we spawned face-down
+        self._fallen = self._prone_episode
+        self._stand_steps = 0
         self.controller.reset()
         self.steps = 0
         self.progress = 0.0
@@ -106,7 +163,64 @@ class SisyphusEnv(gym.Env):
             self.slip = max(0.0, self.slip - SLIP_RATE * self.dt)
         self._apply_slip()
         u = self.controller.compute(self.model, self.data)
-        ctrl = np.clip(u + self.residual_scale * action, self.lo, self.hi)
+        # state-dependent authority: gentle nudge (residual_scale) when upright
+        # so the scripted climb is preserved; ramp toward recovery_scale as the
+        # torso drops, so the policy has the authority to drive a get-up when down.
+        torso_z = self.data.qpos[self.qadr["root_z"]]
+        pitch_now = self.data.qpos[self.qadr["root_pitch"]]
+        # LATCHED recovery state machine (hysteresis avoids flicker): once the
+        # torso drops below 0.40 he is FALLEN and the policy owns the whole
+        # get-up at full authority; control latches back to the frozen climber
+        # only once he is genuinely standing (torso>0.68 AND near-vertical). The
+        # 0.40<->0.68 band sits clear of the climb's torso floor (~0.64), so a
+        # normal climb dip never hands control to the policy — the climb stays
+        # frozen — yet the policy keeps authority all the way up to standing.
+        # RECOVERED == back in the PUSH STANCE, not merely standing: upright, on
+        # the feet only (no crawl), leaning FORWARD into the slope (positive
+        # pitch — never the back-lean the strong servos can fake), and with a
+        # hand on the boulder ready to push. Only then hand back to the climber.
+        on_hands = self._on_hands()
+        on_ball = self._hands_on_ball()
+        recovered_now = (torso_z > 0.62 and 0.1 < pitch_now < 0.65
+                         and not on_hands and on_ball)
+        # RE-ENGAGEMENT handoff: hand control back to the frozen 0.15 climber only
+        # once the trainable policy (at full recovery authority) has the boulder
+        # RE-ACQUIRED AND MOVING UP — not merely standing. Measured (INV-2a/2c):
+        # a stand alone hands a STALLED boulder to the 0.15 climber, which cannot
+        # re-aim the scripted push from an off-spawn stance and stalls (~0/8).
+        # Waiting for ball_vx>0 means the climber takes over a stone already in
+        # motion at a working push config, where it actually climbs.
+        ball_vx_now = self.data.qvel[self.root_dadr["ball_x"]]
+        reengaged = recovered_now and ball_vx_now > 0.05
+        if self._fallen:
+            # require it SUSTAINED (not a momentary lunge) so the policy has the
+            # boulder genuinely moving up before the climber takes over.
+            self._stand_steps = self._stand_steps + 1 if reengaged else 0
+            if self._stand_steps >= 5:
+                self._fallen = False
+                # HANDOFF: he stood up at a NEW position — re-anchor the scripted
+                # controller to where he is now, so the frozen climber can engage
+                # the boulder again instead of pushing at the stale spawn anchor.
+                px = float(self.data.qpos[self.qadr["root_x"]])
+                self.controller.reset()
+                self.controller.notify_boulder(world_dx=px)
+        elif torso_z < 0.40:
+            self._fallen = True
+            self._stand_steps = 0
+        down = 1.0 if self._fallen else 0.0
+        # frozen-climb blend: climbing (down=0) executes the frozen climber's
+        # action; fallen (down=1) executes the trainable policy's get-up. The
+        # climb is therefore immune to training degradation.
+        if self._climb is not None:
+            o = self._obs()
+            z = np.clip((o[:self._climb_dim] - self._climb_mean)
+                        / np.sqrt(self._climb_var + 1e-8), -10, 10)
+            with self._torch.no_grad():
+                climb_a = self._climb.actor_mean(
+                    self._torch.as_tensor(z, dtype=self._torch.float32)).numpy()
+            action = (1.0 - down) * climb_a + down * action
+        eff_scale = self.residual_scale + down * (self.recovery_scale - self.residual_scale)
+        ctrl = np.clip(u + eff_scale * action, self.lo, self.hi)
         self.data.ctrl[:] = ctrl
         ball_x_before = self.data.qpos[self.qadr["ball_x"]]
         for _ in range(self.frame_skip):
@@ -129,8 +243,54 @@ class SisyphusEnv(gym.Env):
         # never refunded. The summit bonus is by construction never paid —
         # it exists for the value function.
         f_total = self.controller.f_raw
-        reward = (8.0 * max(0.0, ball_x - self.hwm) / self.dt
+        # get-up reward, on POST-step state: reward height and verticality
+        # ADDITIVELY (not as a product). The earlier product let him farm the
+        # height term with a push-up while staying face-down; rewarding the
+        # orientation (cos(pitch)) on its own — weighted higher — gives a direct
+        # gradient to ROTATE upright, breaking that local optimum. Direct (not
+        # potential-based) is safe: the frozen climb means the policy only ever
+        # acts when down, so it cannot game this to dodge the doom.
+        tz = self.data.qpos[self.qadr["root_z"]]
+        pitch = self.data.qpos[self.qadr["root_pitch"]]
+        upright_h = min(1.0, max(0.0, tz / 0.70))
+        # PUSH-STANCE shaping: reward a torso that is tall AND leaning FORWARD
+        # into the slope (Gaussian peaked at pitch~0.4, the push lean). This
+        # falls off for a back-lean (the implausible pose the servos fake) and
+        # for face-down, so the only paying posture is the real working stance.
+        lean = float(np.exp(-((pitch - 0.40) ** 2) / 0.12))
+        push_shaping = upright_h * lean
+        recovered_r = (tz > 0.62 and 0.1 < pitch < 0.65
+                       and not on_hands and on_ball)
+        root_speed = (abs(self.data.qvel[self.root_dadr["root_z"]])
+                      + abs(self.data.qvel[self.root_dadr["root_x"]]))
+        crawling = self._fallen and on_hands and tz > 0.42
+        backlean = self._fallen and pitch < -0.1   # leaning back: implausible
+        torso_x = self.data.body("torso").xpos[0]
+        near_ball = 1.0 - min(1.0, abs(ball_x - torso_x) / 1.6)
+        # CONTINUOUS hands-on-boulder-while-upright reward: keeping the hands on
+        # the stone while standing IS pushing (vs shoving/kicking it). It pays
+        # every step it holds — but the up-progress term above dominates, so
+        # pushing the boulder UP always matters more than merely touching it.
+        hands_pushing = (tz > 0.55 and -0.2 < pitch < 0.8 and on_ball)
+        # UP-PROGRESS pays whenever he is UPRIGHT and the boulder reaches a new
+        # high-water mark — whether driven by the frozen climber (not fallen) OR
+        # by the trainable policy RE-ENGAGING it during a recovery (fallen but
+        # standing and pushing). Gating on tz>0.5 instead of `not fallen` keeps
+        # the kick-it-up-while-prone exploit dead (a prone shove earns nothing)
+        # while paying the policy to push the stalled boulder back into motion —
+        # the exact behaviour the re-engagement window must learn before handoff.
+        up_reward = (8.0 * max(0.0, ball_x - self.hwm) / self.dt
+                     if tz > 0.5 else 0.0)
+        reward = (up_reward
                   + 0.05
+                  + (0.5 if hands_pushing else 0.0)
+                  + 0.4 * push_shaping
+                  + (0.3 * near_ball if (self._fallen and tz > 0.5 and not on_ball)
+                     else 0.0)                                  # guide toward it until grabbed
+                  + (1.0 if recovered_r else 0.0)               # the push stance (handoff)
+                  - (0.20 if crawling else 0.0)
+                  - (0.20 if backlean else 0.0)
+                  - (0.03 * root_speed if self._fallen else 0.0)
                   + (0.05 if f_total > 10.0 else 0.0)
                   + (50.0 if ball_x >= SUMMIT_X else 0.0)
                   - 0.01 * float(action @ action))
@@ -143,6 +303,14 @@ class SisyphusEnv(gym.Env):
             # horizon, so without this, death re-arms the ratchet cheaper
             # than the descent does (the reset becomes the mercy again)
             reward -= 100.0
+        # short-horizon get-up curriculum: a prone-start episode ENDS when he is
+        # upright (success, with a bonus) or after a few seconds (give up), so the
+        # policy gets many varied get-up attempts instead of one per long episode.
+        # success == the latch released (a SUSTAINED stand -> handoff to climber)
+        if self._prone_episode and ((not self._fallen) or self.steps >= self.PRONE_HORIZON):
+            if not self._fallen:
+                reward += 5.0
+            terminated = True
         truncated = self.steps >= self.max_steps
         return self._obs(), reward, terminated, truncated, self._info()
 
@@ -158,6 +326,28 @@ class SisyphusEnv(gym.Env):
             self._renderer = None
 
     # ------------------------------------------------------------- internal
+    def _on_hands(self):
+        """True if any hand/forearm/shin is bearing on the ground — i.e. he is
+        crawling / on all fours rather than standing on his feet."""
+        d = self.data
+        for ci in range(d.ncon):
+            g1, g2 = d.contact[ci].geom1, d.contact[ci].geom2
+            if ((g1 in self._hand_gids and g2 in self._ground_gids) or
+                    (g2 in self._hand_gids and g1 in self._ground_gids)):
+                return True
+        return False
+
+    def _hands_on_ball(self):
+        """True if a paddle (hand) is touching the boulder — i.e. he has
+        re-acquired it to push, not merely stood up near it."""
+        d = self.data
+        for ci in range(d.ncon):
+            g1, g2 = d.contact[ci].geom1, d.contact[ci].geom2
+            if ((g1 in self._paddle_gids and g2 == self._ball_gid) or
+                    (g2 in self._paddle_gids and g1 == self._ball_gid)):
+                return True
+        return False
+
     def _apply_slip(self):
         """Purely dynamical (no rendering — grid material never changes): the
         hill turns to glass UNDER THE BOULDER. Only the ball-floor contact
@@ -228,25 +418,16 @@ class SisyphusEnv(gym.Env):
             mujoco.mj_forward(self.model, self.data)
 
     def _terminated(self):
-        q = self.data.qpos
-        pitch = q[self.qadr["root_pitch"]]
-        torso_z = q[self.qadr["root_z"]]
-        d = q[self.qadr["ball_x"]] - self.data.body("torso").xpos[0]
-        ball_z = q[self.qadr["ball_z"]]
-        # a returning boulder legitimately presses closer than a push ever
-        # would: loosen the proximity bound so rollbacks are survivable.
-        # While the hill is glass the episode never ends: the boulder must be
-        # allowed to slide ALL the way back to the bottom on camera. Ending
-        # mid-slide is exactly the abrupt reset that reads as a "teleport"
-        # (the ball snaps from mid-slope back to the hands). Whatever the
-        # biped does, we wait until grip returns and the ball is down before
-        # any termination can fire.
-        if self.slip > 0.5:
-            return False
-        ball_vx = self.data.qvel[self.root_dadr["ball_x"]]
-        d_min = 0.80 if ball_vx < -0.1 else 0.95
-        return bool(abs(pitch) > 0.8 or torso_z < 0.55
-                    or d < d_min or d > 3.5 or ball_z > 1.0)
+        # NO RESPAWN. A topple, a rollback, or the biped lying at the foot of
+        # the hill is NOT the end — the doom is meant to cycle, never teleport.
+        # The episode ends only if the body is flung clean off the world
+        # (unrecoverable), which should never happen in normal play. Everything
+        # else — including the biped face-down at the bottom — is a state to be
+        # recovered from, not reset out of. (This is what training must learn:
+        # get up where you fell and push again.)
+        torso_x = self.data.body("torso").xpos[0]
+        torso_z = self.data.qpos[self.qadr["root_z"]]
+        return bool(torso_z < -1.0 or abs(torso_x) > 50.0)
 
     def _obs(self):
         d, q, v = self.data, self.data.qpos, self.data.qvel

@@ -58,12 +58,15 @@
     <geom name="floor" type="plane" size="60 4 0.1" contype="1" conaffinity="1"
           priority="3" friction="1.5 0.005 0.0002" material="grid"/>
 
-    <!-- Foot of the hill: a stone chock that arrests the boulder's rollback
-         (the resting ball center sits at x ~ 1.05, clear below the spawn at
-         ~1.2 so the ball never starts wedged against it). Collides with the
-         ball ONLY (masks off + explicit pair) so the gait never trips on it. -->
-    <geom name="chock" type="box" pos="0.24 0 0.15" size="0.06 0.5 0.15"
-          contype="0" conaffinity="0" rgba="0.45 0.42 0.40 1"/>
+    <!-- Foot of the hill: a low CURVED bump (half-buried cylinder ridge, grid-
+         textured so it reads as the ground rising at the base, not a box). It
+         is SOLID (collides with everything, incl. the biped — no clip-through),
+         and sits at x=-1.05, just downhill of the spawn so it never trips the
+         climbing gait: a solid bump anywhere in the walking path topples the
+         biped, even a 6 cm one. The boulder, rolling back, comes to rest at the
+         foot against the fallen biped; this is the visible base of the hill. -->
+    <geom name="hillfoot" type="cylinder" fromto="-1.05 -0.7 0  -1.05 0.7 0"
+          size="0.30" contype="1" conaffinity="1" material="grid"/>
 
     <!-- Summit marker: visual only -->
     <geom name="flag_pole" type="cylinder" fromto="7.9 0 0  7.9 0 2.4" size="0.03"
@@ -152,7 +155,7 @@
     <pair geom1="floor" geom2="ball" condim="6"
           friction="1.2 1.2 0.01 0.002 0.002"
           solref="0.01 1" solimp="0.9 0.95 0.001"/>
-    <pair geom1="chock" geom2="ball" friction="1.0 1.0 0.005 0.0001 0.0001"/>
+
     <pair geom1="paddle_l" geom2="ball" friction="0.08 0.08 0.001 0.0001 0.0001"/>
     <pair geom1="paddle_r" geom2="ball" friction="0.08 0.08 0.001 0.0001 0.0001"/>
     <pair geom1="farm_l" geom2="ball" friction="0.08 0.08 0.001 0.0001 0.0001"/>
