@@ -70,6 +70,7 @@ class Motor:
         slope=9,
         gait="classic",
         search_seed=0,
+        recovery_trigger="settled",
         preference=None,
         record=False,
     ):
@@ -83,6 +84,7 @@ class Motor:
             slope=slope,
             search_seed=search_seed,
             handoff="hold",
+            recovery_trigger=recovery_trigger,
             preference=preference,
         )
         if gait != "classic":
@@ -124,8 +126,10 @@ class Motor:
             phase, available = self._terminal, ()
         elif self._paused:
             phase, available = "paused", ("resume",)
+        elif phase in ("rise", "balance"):
+            available = ("tick",)
         elif phase == "landed":
-            available = ("recover",)
+            available = ("recover", "stand") if c.recovery_trigger == "down" else ("recover",)
         else:
             available = ("push",)
             if (
@@ -189,6 +193,20 @@ class Motor:
                 break
         return Result("push", outcome, before, self.observe(), peak_x=peak, steep_s=steep)
 
+    def tick(self):
+        """Continue a push, rise or balance. A landing yields before consuming the tick."""
+        c = self._cycle
+        rising = c.phase == "rise"
+        self._require("tick" if rising or c.phase == "balance" else "push")
+        c.step(stop_at_landing=True)
+        if c.phase == "landed":
+            return "landed"
+        self._record("rise" if rising else c.phase)
+        if c.body.data.qpos[13] >= 6:
+            self._terminal = "summit"
+            return "summit"
+        return "handoff" if rising and c.phase == "push" else "elapsed"
+
     def recover(self, gait):
         """Choose the gait before search and execute just the verified rise."""
         before = self._require("recover")
@@ -213,6 +231,20 @@ class Motor:
             planning_s=planning,
             requested_gait=gait,
             motion=c.options[c.selected].kind if found and c.selected is not None else None,
+        )
+
+    def stand(self):
+        """Rise without a contact requirement. Continue balancing with tick()."""
+        before = self._require("stand")
+        c = self._cycle
+        start = perf_counter()
+        found = c.begin_stand()
+        planning = perf_counter() - start
+        if found:
+            while c.phase == "rise":
+                self.tick()
+        return Result(
+            "stand", "balance" if found else "no_plan", before, self.observe(), planning_s=planning
         )
 
     def _advance(self, phase):

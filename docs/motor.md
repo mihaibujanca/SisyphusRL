@@ -68,6 +68,11 @@ argument to `recover` accept `classic`, `braced`, `stoic`, `low` or `thigh`.
 Start with Braced and Stoic if the experiment needs repeated falls.
 Low can cross the summit on this hill.
 
+For [recovery after losing the boulder](down-recovery.md), set
+`recovery_trigger="down"`. The first low head position then yields a
+landing even while both bodies are moving. Choose whether to rise into
+independent balance or try to resume pushing.
+
 ## Contract
 
 `motor.observe()` returns an immutable snapshot. Its `available` tuple
@@ -80,7 +85,9 @@ the outcome. The body and stone stay in the same live simulation.
 | --- | --- | --- |
 | `push()` | At contact, after a handoff, or while continuing a push or descent | `landed` before the next search, `summit` at x ≥ 6 m, or `timeout` after 60 simulated seconds |
 | `push(seconds)` | As above | Same landing and summit stops, otherwise `elapsed` at the requested positive multiple of 0.02 s |
-| `recover(gait)` | Settled landing | `handoff` after the rise, before the first live push tick, or `no_plan` at the landing |
+| `recover(gait)` | Landing | `handoff` after the rise, before the first live push tick, or `no_plan` at the landing |
+| `stand()` | Landing with `recovery_trigger="down"` | `balance` after the rise or `no_plan` at the landing |
+| `tick()` | Independent balance, push, descent or rise | One live interval, or `landed` before advancing at a recovery decision |
 | `pause()` | Heavy Classic below the steeper section, before rollback and with head above the fall threshold | `paused` or `fell_during_pause` after the original five seconds |
 | `resume()` | End of a surviving pause | `handoff` after the transfer to Classic, `no_plan` or `failed_transition` |
 
