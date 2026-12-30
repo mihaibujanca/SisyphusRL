@@ -106,3 +106,17 @@ def test_ring_can_thin_complete_network_one_distance_at_a_time():
     a = simulate(Parameters(seconds=5, topology="complete"))
     b = simulate(Parameters(seconds=5, topology="ring", radius=8))
     np.testing.assert_array_equal(a["spikes"], b["spikes"])
+
+
+def test_stone_gap_counts_only_downhill_and_keeps_recovered_intervals():
+    from sisyphus.lif.compare_population import separation
+
+    poses = np.zeros((5, 2, 16))
+    poses[:, 0, 13] = [10, -5, -5.1, -7, -1]
+    poses[:, 1, 13] = [0, -6, -7, -8, -9]
+    gap = separation(poses)
+    assert gap["stones_behind_at_end"] == [1]
+    assert gap["separation"] == [
+        dict(site=0, start_s=0.06, end_s=0.1),
+        dict(site=1, start_s=0.04, end_s=0.1),
+    ]

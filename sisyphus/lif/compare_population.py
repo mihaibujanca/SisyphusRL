@@ -33,6 +33,23 @@ def most_sites(events, width):
     return dict(sites=peak, start_s=start)
 
 
+def separation(poses):
+    """Report observed gaps, even if a stone later returns. Position samples end each tick."""
+    far = poses[:, :, 0] - poses[:, :, 13] > 5.0
+    intervals = []
+    for i, series in enumerate(far.T):
+        changes = np.flatnonzero(np.diff(series, prepend=False, append=False))
+        for first, end in changes.reshape(-1, 2):
+            intervals.append(
+                dict(
+                    site=i,
+                    start_s=float((first + 1) * DT),
+                    end_s=float(min(end + 1, len(series)) * DT),
+                )
+            )
+    return dict(stones_behind_at_end=np.flatnonzero(far[-1]).tolist(), separation=intervals)
+
+
 def timing(folder, window):
     with np.load(folder / "population.npz") as data:
         t, marks, order = (data[k] for k in ("time", "landings", "order"))
@@ -52,6 +69,12 @@ def timing(folder, window):
         busiest=most_sites(marks, ticks(window)),
         full_cycles_per_site=np.maximum(marks.sum(axis=0) - 1, 0).tolist(),
     )
+    if (folder / "poses.npz").exists():
+        with np.load(folder / "poses.npz") as poses:
+            stats.update(separation(poses["qpos"]))
+    stats["failed_at"] = [
+        dict(site=e["site"], time_s=e["tick"] * DT) for e in landings if not e["planned"]
+    ]
     for name, later in (("first", False), ("later", True)):
         group = [e for e in landings if bool(e["attempt"]) == later]
         stats[name] = dict(
@@ -91,7 +114,15 @@ def plot(path, series, common, labels):
         ax = axes[k]
         color = colors[k % len(colors)]
         t, i = np.nonzero(events)
-        ax.scatter(time[t], i, s=78, marker="|", color=color)
+        for gap in stats.get("separation", []):
+            ax.hlines(
+                gap["site"], gap["start_s"], gap["end_s"], color="#c5cdd1", linewidth=3, zorder=1
+            )
+        for failed in stats["failed_at"]:
+            ax.scatter(
+                failed["time_s"], failed["site"], marker="x", color="#382435", s=64, zorder=3
+            )
+        ax.scatter(time[t], i, s=78, marker="|", color=color, zorder=2)
         ax.set(ylim=(n - 0.5, -0.5), ylabel="Climber")
         ax.set_yticks(range(0, n, max(1, n // 8)))
         ax.set_title(
@@ -100,21 +131,32 @@ def plot(path, series, common, labels):
             color=color,
             weight="bold",
         )
-        axes[-1].plot(time, np.where(common, order, np.nan), color=color, label=label, lw=2)
-    axes[-1].set(
-        xlim=(0, time[-1] + DT), ylim=(-0.02, 1.02), ylabel="Global order", xlabel="Time (s)"
-    )
-    axes[-1].set_title("Phase agreement during shared complete cycles", loc="left", weight="bold")
+        if common.any():
+            axes[-1].plot(time, np.where(common, order, np.nan), color=color, label=label, lw=2)
+        else:
+            width = ticks(1.0)
+            prefix = np.vstack([np.zeros(n, int), events.cumsum(axis=0)])
+            counts = (
+                prefix[1:] - prefix[np.maximum(0, np.arange(1, len(time) + 1) - width)] > 0
+            ).sum(axis=1)
+            axes[-1].step(time, counts, where="post", color=color, label=label, lw=1.6)
+    axes[-1].set(xlim=(0, time[-1] + DT), xlabel="Time (s)")
     if common.any():
-        axes[-1].legend(loc="upper right", frameon=False)
+        axes[-1].set(ylim=(-0.02, 1.02), ylabel="Global order")
+        title = "Phase agreement during shared complete cycles"
     else:
-        axes[-1].text(
-            0.5,
-            0.5,
-            "No common interval across all sites",
-            transform=axes[-1].transAxes,
-            ha="center",
-        )
+        axes[-1].set_ylabel("Climbers")
+        title = "Distinct climbers landing in the preceding second"
+    axes[-1].set_title(title, loc="left", weight="bold")
+    axes[-1].legend(loc="upper right", frameon=False)
+    notes = ["Vertical marks show landings."]
+    if any("separation" in row[-1] for row in series):
+        notes.append("Grey lines show a stone over 5 m downhill of its climber.")
+    if any(row[-1]["failed_at"] for row in series):
+        notes.append("An × marks a failed recovery search.")
+    if not common.any():
+        notes.append("No shared interval for global order.")
+    axes[-1].set_xlabel("Time (s)\n\n" + " ".join(notes), fontsize=9)
     for ax in axes:
         ax.spines[["top", "right"]].set_visible(False)
         ax.grid(axis="x", alpha=0.16)
