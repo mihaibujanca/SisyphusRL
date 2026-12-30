@@ -1,5 +1,7 @@
 """Continuous Classic climbs, Combined reversals and recovery into the next push."""
 
+from copy import copy, deepcopy
+
 import numpy as np
 from mujoco.rollout import Rollout
 
@@ -102,8 +104,14 @@ class Cycle:
         mass=MASS,
         slope=SLOPE,
         handoff="original",
+        recovery_trigger="settled",
         preference: Preference | None = None,
     ):
+        if recovery_trigger not in ("settled", "down"):
+            raise ValueError("Expected recovery_trigger='settled' or 'down'")
+        self.recovery_trigger = recovery_trigger
+        self.balance = None
+        self.descent_steps = 0
         if preference is not None and not issubclass(search_type, RejoinSearch):
             raise ValueError("Recovery preferences require RejoinSearch")
         self.attempt = Attempt("combined", seed, mass=mass, slope=slope)
@@ -121,25 +129,60 @@ class Cycle:
         self.quiet = 0
         self.settle_steps = round(0.18 / self.body.dt)
 
-    def catch(self):
-        """Approximate rougher ground by restoring grip as the pelvis enters it."""
-        b, d = self.body, self.body.data
-        surfaces = self.attempt.surfaces
+    @staticmethod
+    def _rough_ground(attempt):
+        """Apply the same position-dependent grip in previews and on the live hill."""
+        b, d = attempt.body, attempt.body.data
+        surfaces = attempt.surfaces
         friction = b.model.geom_friction[:, 0]
         depth = np.clip((0.4 - d.qpos[0]) / 0.9, 0, 1)
         friction[surfaces] = np.maximum(friction[surfaces], 0.18 + 1.32 * depth**2)
+
+    def catch(self):
+        self._rough_ground(self.attempt)
+        if self.recovery_trigger == "down":
+            return
+        d = self.body.data
         slow = d.qpos[13] < 1.9 and d.qvel[13] > -0.3 and abs(d.qvel[0]) < 0.45
         if self.settled(slow):
-            friction[:] = self.grip
+            self.body.model.geom_friction[:, 0] = self.grip
             self.phase = "landed"
 
     def settled(self, condition):
         self.quiet = self.quiet + 1 if condition else 0
         return self.quiet >= self.settle_steps
 
+    def _recovery_body(self):
+        """Include the ongoing descent in a plan requested while grip is reduced."""
+        self.descent_steps = 0
+        if self.recovery_trigger != "down" or np.array_equal(
+            self.body.model.geom_friction[:, 0], self.grip
+        ):
+            return self.body
+
+        # The down decision can precede the rough patch. A fixed-grip preview
+        # would incorrectly keep the slippery surface all the way downhill.
+        # Predict two seconds of the current gait from the exact moving state.
+        branch = deepcopy(self.attempt)
+        self.descent_steps = round(2.0 / self.body.dt)
+        self.descent_actor = copy(self.attempt.actor)
+        self.descent_actor.forces = self.attempt.actor.forces.copy()
+        for _ in range(self.descent_steps):
+            self._rough_ground(branch)
+            branch.actor.step()
+        return branch.body
+
     def plan_recovery(self):
+        body = self._recovery_body()
+        search = self.search
+        if body is not self.body:
+            search = type(self.search)(
+                body, self.search.pool, len(self.search.workers), handoff=self.search.handoff
+            )
+            search.push.policy = self.search.push.policy
+            search.push.weights = self.search.push.weights
         for _ in range(4):
-            plan = self.search.find(self.rng)
+            plan = search.find(self.rng)
             if plan is not None:
                 break
         if self.preference is None:
@@ -149,10 +192,10 @@ class Cycle:
         # discover another route. Judge each plan by what its body actually did.
         proposals = [plan] if plan is not None else []
         for _ in range(self.preference.attempts):
-            alternative = self.search.find(self.rng, width=256, horizon=35, direct=True)
+            alternative = search.find(self.rng, width=256, horizon=35, direct=True)
             if alternative is not None:
                 proposals.append(alternative)
-        self.options = [Motion.measure(self.search, p) for p in proposals]
+        self.options = [Motion.measure(search, p) for p in proposals]
         self.preferred = self.selected = None
         if not proposals:
             return None
@@ -160,25 +203,57 @@ class Cycle:
         return proposals[self.selected]
 
     def begin_rise(self):
-        """Plan from a settled landing without advancing the live body."""
+        """Plan from the current recovery decision without advancing the live body."""
         if self.phase != "landed":
-            raise ValueError("Recovery requires a settled landing")
+            raise ValueError("Recovery requires a landing")
         self.quiet = 0
         self.plan = self.plan_recovery()
         if self.plan is None:
             return False
+        self.balance = None
         self.index = 0
         self.phase = "rise"
         return True
 
+    def begin_stand(self):
+        """Plan a rise into independent balance, with the stone still in the scene."""
+        if self.phase != "landed" or self.recovery_trigger != "down":
+            raise ValueError("Standing requires a down-triggered landing")
+        from .pause import Pause
+        from .recovery import StandSearch
+
+        balance = Pause(self.body)
+        search = StandSearch(
+            self._recovery_body(), balance.policy, self.search.pool, len(self.search.workers)
+        )
+        for _ in range(4):
+            proposal = search.find(self.rng, horizon=50)
+            if proposal is not None:
+                self.plan, _ = proposal
+                self.balance = balance
+                self.index = 0
+                self.phase = "rise"
+                return True
+        return False
+
     def step(self, *, stop_at_landing=False):
         """Advance one tick, optionally yielding at the decision before planning."""
         a, d = self.attempt, self.body.data
+        # Observe before integrating. A low body takes priority over rollback,
+        # even mid-slide. Never interrupt a planned rise just because it starts low.
+        if (
+            self.recovery_trigger == "down"
+            and self.phase in ("push", "slide", "catch", "balance")
+            and low(self.body)
+        ):
+            self.phase, self.trigger = "landed", "fall"
         if self.phase == "push":
             if a.rolled_back:
                 self.phase, self.trigger = "slide", "rollback"
                 self.quiet = 0
-            elif self.settled(low(self.body) and abs(d.qvel[0]) < 0.45 and abs(d.qvel[13]) < 0.3):
+            elif self.recovery_trigger == "settled" and self.settled(
+                low(self.body) and abs(d.qvel[0]) < 0.45 and abs(d.qvel[13]) < 0.3
+            ):
                 # A fall can settle anywhere, even before the hill takes away grip.
                 self.phase, self.trigger = "landed", "fall"
         if self.phase == "slide" and d.qpos[0] < 0.4:
@@ -192,13 +267,23 @@ class Cycle:
                 raise RuntimeError(f"No verified recovery from landing at {d.time:.2f} s")
 
         if self.phase == "rise":
+            if self.descent_steps:
+                self._rough_ground(a)
+                self.descent_actor.step()
+                self.descent_steps -= 1
+                return
             self.body.advance(self.plan[self.index])
             self.index += 1
             if self.index == len(self.plan):
-                a.actor.enter()
                 self.trigger = None
-                a.peak = 0.0
-                self.phase = "push"
+                if self.balance is not None:
+                    self.phase = "balance"
+                else:
+                    a.actor.enter()
+                    a.peak = 0.0
+                    self.phase = "push"
+        elif self.phase == "balance":
+            self.balance.step()
         elif self.phase == "push":
             a.climb_step()
         elif self.phase == "catch":

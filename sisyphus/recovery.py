@@ -5,7 +5,7 @@ from copy import copy, deepcopy
 import mujoco
 import numpy as np
 
-from .humanoid import low, upright
+from .humanoid import grounded, low, upright
 from .train_rise import TARGET_STEPS, Search
 
 
@@ -68,6 +68,9 @@ class RecoverySearch(Search):
                 return expected
         return None
 
+    def _check_plan(self, plan):
+        return self.check(plan=plan)
+
     def find(self, rng, width=192, horizon=34):
         """Extend promising motor commands, keeping different poses and momenta."""
         b, d = self.body, self.body.data
@@ -87,7 +90,7 @@ class RecoverySearch(Search):
             high = np.flatnonzero(h >= 0.95 * b.standing_height)
             for i in high[np.argsort(-score[high])[:4]]:
                 plan = history[i, : t + 1].repeat(TARGET_STEPS, axis=0)
-                expected = self.check(plan=plan)
+                expected = self._check_plan(plan)
                 if expected is not None:
                     return plan, expected
 
@@ -112,6 +115,29 @@ class RecoverySearch(Search):
             parents = rng.choice(ranks.argmax(axis=1), size=width)
             states, history = states[parents], history[parents]
         return None
+
+
+class StandSearch(RecoverySearch):
+    """Check balance in the complete scene, independently of any boulder contact."""
+
+    def _check_plan(self, plan):
+        b = self.preview
+        mujoco.mj_copyData(b.data, b.model, self.body.data)
+        self.balance.reset()
+        for action in plan:
+            b.advance(action)
+        # Reject brief passes through standing. Require a supported final second.
+        for step in range(round(3 / b.dt)):
+            b.advance(self.balance.action(b.observe()))
+            if b.head_height < 1.0:
+                return None
+            if step >= round(2 / b.dt) and not supported(b):
+                return None
+        return []  # Stand executes open loop and needs no observation targets.
+
+
+def supported(body):
+    return body.head_height >= 1.28 and grounded(body)
 
 
 class RecoveryLoop:
