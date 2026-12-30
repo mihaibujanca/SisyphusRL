@@ -42,6 +42,13 @@ Each command renders four falls and recoveries in one continuous take
 and prints the path to the MP4 under `runs/replays/`. In `heavy`, Sisyphus
 pushes 50 kg up a 9° slope. In `steep`, he pushes 38 kg up an 11° slope.
 
+### Coupled Sisyphi
+
+[Run the oscillator experiments](docs/lif/README.md) to compare a pair
+of continuous climbs with and without disturbances from each other's
+landings. The standalone oscillator model, learning runs and interventions
+are separate from the reference films.
+
 ### Playground
 
 With [Tk](https://docs.python.org/3/library/tkinter.html) installed, run

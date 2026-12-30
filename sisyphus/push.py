@@ -91,6 +91,7 @@ class PushController:
 
     def __init__(self, body, checkpoint):
         self.body = body
+        self.residual = None
         self.select(checkpoint)
         self.enter()
 
@@ -114,6 +115,8 @@ class PushController:
         d = b.data
         obs = observation(np.r_[d.time, d.qpos, d.qvel], self.forces)
         action = self.policy.action(self.weights, obs, self.steps * b.dt)
+        if self.residual is not None:
+            action = np.clip(action + self.residual, -1, 1)
         d.ctrl[:] = b.low + (action + 1) * .5 * (b.high - b.low)
         self.forces.fill(0.)
         for _ in range(b.substeps):

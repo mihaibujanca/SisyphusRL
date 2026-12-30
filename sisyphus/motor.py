@@ -124,6 +124,8 @@ class Motor:
             phase, available = self._terminal, ()
         elif self._paused:
             phase, available = "paused", ("resume",)
+        elif phase == "rise":
+            available = ("tick",)
         elif phase == "landed":
             available = ("recover",)
         else:
@@ -189,19 +191,54 @@ class Motor:
                 break
         return Result("push", outcome, before, self.observe(), peak_x=peak, steep_s=steep)
 
-    def recover(self, gait):
-        """Choose the gait before search and execute just the verified rise."""
-        before = self._require("recover")
+    def begin_recovery(self, gait):
+        """Plan without advancing time. Use tick() to play the rise in lockstep."""
+        self._require("recover")
         if gait not in GAITS:
             raise ValueError(f"Unknown gait {gait}")
         c = self._cycle
         c.search.push.select(gait)
-        start = perf_counter()
         found = c.begin_rise()
-        planning = perf_counter() - start
         if found:
             c.attempt.actor.select(gait)
             self._gait = gait
+        return found
+
+    def tick(self, residual=None):
+        """Continue a push or rise. A landing yields before consuming the tick.
+
+        A normalized target offset lasts one interval and never alters a rise.
+        """
+        c = self._cycle
+        if c.phase != "rise":
+            self._require("push")
+        actor = c.attempt.actor
+        if residual is not None:
+            residual = np.asarray(residual)
+            if residual.shape != (c.body.model.nu,) or not np.isfinite(residual).all():
+                raise ValueError("Expected one finite offset per actuator")
+        rising = c.phase == "rise"
+        actor.residual = residual
+        try:
+            c.step(stop_at_landing=True)
+        finally:
+            actor.residual = None
+        if c.phase == "landed":
+            return "landed"
+        self._record("rise" if rising else c.phase)
+        if c.body.data.qpos[13] >= 6:
+            self._terminal = "summit"
+            return "summit"
+        return "handoff" if rising and c.phase == "push" else "elapsed"
+
+    def recover(self, gait):
+        """Choose the gait before search and execute just the verified rise."""
+        before = self.observe()
+        c = self._cycle
+        start = perf_counter()
+        found = self.begin_recovery(gait)
+        planning = perf_counter() - start
+        if found:
             while c.phase == "rise":
                 c.step()
                 self._record("rise")
