@@ -228,6 +228,7 @@ class World:
         seed=100,
         topology="chain",
         columns=None,
+        radius=1,
         strength=0.12,
         delay=0.3,
         stagger=8.0,
@@ -247,7 +248,7 @@ class World:
             warmup = int(np.random.default_rng([seed + i, 91]).integers(ticks(stagger) + 1))
             self.add(i, seed + i, mass=mass, slope=slope, warmup=warmup)
         if n:
-            self.network.wire(edges(n, topology, columns), strength, ticks(delay))
+            self.network.wire(edges(n, topology, columns, radius=radius), strength, ticks(delay))
 
     def log(self, kind, **data):
         self.events.append(dict(tick=self.tick, kind=kind, **data))

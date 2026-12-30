@@ -5,11 +5,20 @@ from dataclasses import dataclass, field
 from math import ceil, sqrt, isfinite
 
 
-def edges(n, topology, columns=None):
+def edges(n, topology, columns=None, *, radius=1):
     if n < 1:
         raise ValueError("Empty population")
     if topology == "pair" and n != 2:
         raise ValueError("A pair requires two agents")
+    if radius != 1:
+        if topology != "ring" or not isinstance(radius, int) or not 1 <= radius <= n // 2:
+            raise ValueError("Ring radius must be between 1 and half the population")
+        # Use each unordered pair once, including diametrically opposite sites.
+        return [
+            (i, j) for i in range(n) for j in range(i + 1, n) if min(j - i, n - j + i) <= radius
+        ]
+    if topology == "complete":
+        return [(i, j) for i in range(n) for j in range(i + 1, n)]
     if topology in ("pair", "chain", "ring"):
         links = [(i, i + 1) for i in range(n - 1)]
         if topology == "ring" and n > 2:

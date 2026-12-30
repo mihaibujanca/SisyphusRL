@@ -138,7 +138,7 @@ def report(folder, world, rows, start, links, seed, window):
     behaviour(folder, rows, world.events, ids, stats)
 
 
-def film(world, path):
+def film(world, path, *, columns=None):
     """Silent 25 fps side views at common simulation time, with fixed panel positions."""
     import subprocess
     import mujoco
@@ -154,8 +154,8 @@ def film(world, path):
     body = make_body("combined", slope=slope)
     model, d = body.model, body.data
     model.cam_fovy[0] = 32
-    width, height = 640, 360
-    columns = min(3, len(ids))
+    columns = min(columns or 3, len(ids))
+    width, height = (480, 270) if columns >= 4 else (640, 360)
     nrows = (len(ids) + columns - 1) // columns
     canvas = np.zeros((nrows * height, columns * width, 3), dtype=np.uint8)
     command = [

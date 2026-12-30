@@ -22,11 +22,12 @@ class Parameters:
     delay: float = 0.06
     noise: float = 0.005
     seed: int = 100
+    radius: int = 1
 
 
 def simulate(p: Parameters, *, frequencies=None, initial=None):
     network = Network()
-    pairs = edges(p.n, p.topology, p.columns)
+    pairs = edges(p.n, p.topology, p.columns, radius=p.radius)
     if not (
         p.seconds >= p.dt > 0
         and p.tau > 0

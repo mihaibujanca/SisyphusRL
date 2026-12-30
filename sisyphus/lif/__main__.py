@@ -17,8 +17,11 @@ def parser():
     p.add_argument("--seed", type=int, default=100)
     p.add_argument("--threads", type=int, default=4)
     p.add_argument("--n", type=int, default=2)
-    p.add_argument("--topology", default="chain", choices=["pair", "chain", "ring", "grid"])
+    p.add_argument(
+        "--topology", default="chain", choices=["pair", "chain", "ring", "grid", "complete"]
+    )
     p.add_argument("--columns", type=int)
+    p.add_argument("--radius", type=int, default=1, help="Ring neighbours in each direction")
     p.add_argument("--strength", type=float, default=0.12)
     p.add_argument("--delay", type=float, default=0.3)
     p.add_argument("--stagger", type=float, default=8.0)
@@ -89,6 +92,7 @@ def run(args, pool):
             seed=args.seed,
             topology=args.topology,
             columns=args.columns,
+            radius=args.radius,
             strength=args.strength,
             delay=args.delay,
             stagger=args.stagger,

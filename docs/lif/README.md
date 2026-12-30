@@ -8,6 +8,9 @@ See [Preparing for a second wave](echo.md) for the two-climber training run,
 matched controls and longer climbs. [Training across recoveries](endurance.md)
 extends the test to a minute and separates early falls from upper-hill rollbacks.
 
+[Sixteen climbs](population.md) connects all sites and shows how to reduce
+the number of neighbours one distance at a time.
+
 ## Technical assessment
 
 Classic is a local linear feedback controller with a gait clock. Its NPZ
@@ -59,7 +62,7 @@ The Python API also accepts vectors of frequencies and initial voltages.
 uv run --locked python -m sisyphus.lif.reference runs/grid --n 24 --topology grid --columns 6 --frequency .5 --spread .05 --tau 2 --threshold 1 --reset 0 --delay .12 --strength .15 --refractory .4 --noise .005 --dt .01 --seconds 60
 ```
 
-Both simulators support pair, chain, ring and grid. Grids have open
+Both simulators support pair, chain, ring, grid and complete graphs. Grids have open
 boundaries with row-major indexing. Weights apply per edge. A central
 grid site can receive four pulses at once.
 

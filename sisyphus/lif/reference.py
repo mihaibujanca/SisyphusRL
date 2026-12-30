@@ -13,7 +13,10 @@ from .analysis import collective, figure
 def run(p, folder, plot=True):
     data = simulate(p)
     metrics, stats = collective(
-        data["time"], data["spikes"], edges(p.n, p.topology, p.columns), p.delay + 2 * p.dt
+        data["time"],
+        data["spikes"],
+        edges(p.n, p.topology, p.columns, radius=p.radius),
+        p.delay + 2 * p.dt,
     )
     if plot:
         folder.mkdir(parents=True, exist_ok=False)
