@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sisyphus · The field</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #e8dfcc; font: 14px system-ui, sans-serif; color: #fffaf0 }
+  canvas { display: block; width: 100vw; height: 100dvh; cursor: grab; touch-action: none }
+  canvas:active { cursor: grabbing }
+  nav, aside { position: fixed; left: 50%; transform: translateX(-50%); background: #191b1bec;
+    box-shadow: 0 5px 25px #21170d30; border: 1px solid #ffffff24; backdrop-filter: blur(15px) }
+  nav { bottom: 24px; padding: 6px; border-radius: 30px; display: flex; align-items: center; gap: 2px }
+  button, select { font: 500 13px system-ui, sans-serif; background: transparent; color: inherit;
+    border: 0; height: 34px; padding: 0 12px; cursor: pointer; border-radius: 18px }
+  select { appearance: none; text-align: center; padding: 0 9px; font-variant-numeric: tabular-nums }
+  option { color: #222 }
+  button:hover, select:hover { background: #ffffff22 }
+  button[aria-pressed=true] { background: #fff9eb; color: #231e18 }
+  svg { display: block; width: 17px; height: 17px; fill: currentColor }
+  .icon { padding: 0 9px }
+  i { width: 1px; height: 16px; background: #ffffff35; margin: 0 4px }
+  aside { bottom: 85px; border-radius: 17px; padding: 18px 22px; width: min(350px, 95vw); line-height: 1.8 }
+  strong { font: italic 27px Georgia, serif }
+  small { display: block; color: #d3c9b9; margin-bottom: 12px }
+  span { float: right; color: #e4d7bf }
+  [hidden] { display: none }
+  #error { position: fixed; top: 20px; left: 20px; color: #251910 }
+  @media(max-width: 600px) {
+    nav { padding: 4px; bottom: 12px; gap: 0 }
+    button, select, .icon { padding: 0 6px; font-size: 12px }
+    i { margin: 0 2px }
+    #full { display: none }
+  }
+  @media(max-width: 400px) {
+    nav { width: 290px; flex-wrap: wrap; justify-content: center; border-radius: 22px }
+    aside { bottom: 96px }
+    i { display: none }
+  }
+</style>
+<canvas aria-label="Sisyphus on a repeating hillside"></canvas>
+<div id="error" role="alert"></div>
+<aside id="guide" hidden>
+  <strong>Sisyphus</strong>
+  <small>Heavy · 50 kg · 9° incline<br>Four MuJoCo recordings, staggered in time<br>
+    Grid spaces the climbs equally in both directions. Dense packs four lanes into each climb length.</small>
+  <span>Drag</span>Orbit<br>
+  <span>Shift + drag or WASD</span>Pan<br>
+  <span>Scroll or pinch</span>Zoom<br>
+  <span>Double-click a figure</span>Follow<br>
+  <span>1 · 2 · 3</span>Camera presets<br>
+  <span>Space</span>Pause or play<br>
+  <span>H</span>Hide or show controls<br>
+  <span>R</span>Reset camera
+</aside>
+<nav aria-label="Playback and camera">
+  <button class="icon" id="play" title="Pause (Space)" aria-label="Pause">
+    <svg viewBox="0 0 16 16"><path d="M3 2h3.5v12H3zm6.5 0H13v12H9.5z"/></svg>
+  </button>
+  <select id="speed" title="Playback speed" aria-label="Playback speed">
+    <option value=".25">¼×</option><option value=".5">½×</option>
+    <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+  </select>
+  <i></i>
+  <button id="field" title="Field (1)">Field</button>
+  <button id="aerial" title="Aerial (2)" aria-pressed="true">Aerial</button>
+  <button id="follow" title="Follow (3)">Follow</button>
+  <i></i>
+  <select id="formation" title="Square formation" aria-label="Square formation">
+    <option value="grid">Grid</option><option value="dense">Dense</option>
+  </select>
+  <select id="count" title="Number of figures" aria-label="Number of figures">
+    <option value="64">64</option><option value="256">256</option>
+    <option value="1024" selected>1,024</option><option value="4096">4,096</option>
+  </select>
+  <button class="icon" id="full" title="Full screen" aria-label="Full screen">
+    <svg viewBox="0 0 16 16"><path d="M1 1h5v1.5H2.5V6H1zm9 0h5v5h-1.5V2.5H10zM1 10h1.5v3.5H6V15H1zm12.5 0H15v5h-5v-1.5h3.5z"/></svg>
+  </button>
+  <button id="help" class="icon" title="Controls (?)" aria-label="Controls">?</button>
+</nav>
+<script>
+"use strict";
+window.onerror = message => document.querySelector("#error").textContent = message;
+const scene = /* SCENE */;
+/* VIEWER */
+</script>
+</html>

@@ -42,6 +42,22 @@ Each command renders four falls and recoveries in one continuous take
 and prints the path to the MP4 under `runs/replays/`. In `heavy`, Sisyphus
 pushes 50 kg up a 9° slope. In `steep`, he pushes 38 kg up an 11° slope.
 
+### Crowd demo
+
+With Python 3.12 and uv, run
+
+```sh
+uv run --locked python crowd.py
+```
+
+The demo loops four Heavy recordings at staggered times to show up to
+4,096 figures. Double-click a figure to follow it or press **2** for
+the aerial view.
+
+The script saves a self-contained `Sisyphus.html` under `runs/crowd/`
+and opens it in your browser. Playback requires WebGL 2. Add `--no-open`
+to save the file without launching the browser.
+
 ### Playground
 
 With [Tk](https://docs.python.org/3/library/tkinter.html) installed, run
